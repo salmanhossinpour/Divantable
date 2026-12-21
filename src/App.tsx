@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThreeTabletopCanvas, type CameraPreset } from './components/ThreeTabletopCanvas.tsx';
 import { TitleScreen } from './components/TitleScreen.tsx';
 import { GameHud } from './components/GameHud.tsx';
 import { MultiplayerLobbyModal } from './components/MultiplayerLobbyModal.tsx';
 import { StatusModal } from './components/StatusModal.tsx';
 import { GameGuideModal } from './components/GameGuideModal.tsx';
+import { CommunityHubModal, type HubTab } from './components/CommunityHubModal.tsx';
 import { useMultiplayer } from './hooks/useMultiplayer.ts';
 import { usePWAInstall } from './hooks/usePWAInstall.ts';
+import { useUserAccount } from './hooks/useUserAccount.ts';
 import { soundEngine } from './audio/soundEngine.ts';
 import {
   chooseLudoAIPawn,
@@ -34,6 +36,8 @@ import {
   setMastermindSecret,
   submitMastermindGuess,
 } from './game/mastermindEngine.ts';
+import { applyDotsMove, chooseDotsAIMove, createDotsState } from './game/dotsEngine.ts';
+import { applyGomokuMove, chooseGomokuAIMove, createGomokuState } from './game/gomokuEngine.ts';
 import type { GameType, PlayerSeat, PlayMode, UnifiedGameState } from './game/types.ts';
 
 type AppScreen = 'title' | 'playing' | 'paused' | 'gameover';
@@ -51,17 +55,19 @@ function parseGameParam(): GameType {
     g === 'checkers' ||
     g === 'morris' ||
     g === 'mancala' ||
-    g === 'mastermind'
+    g === 'mastermind' ||
+    g === 'dots' ||
+    g === 'gomoku'
   ) {
     return g;
   }
   return 'ludo';
 }
 
-function buildLocalSeats(gameType: GameType, mode: PlayMode, count: number): PlayerSeat[] {
+function buildLocalSeats(gameType: GameType, mode: PlayMode, count: number, heroName = 'شما'): PlayerSeat[] {
   if (gameType === 'mastermind') {
     return [
-      { seatIndex: 0, id: 'local-0', name: 'رمزگشا (شما)', color: 'ivory', isAI: false, connected: true },
+      { seatIndex: 0, id: 'local-0', name: `${heroName} (رمزگشا)`, color: 'ivory', isAI: false, connected: true },
       {
         seatIndex: 1,
         id: 'local-1',
@@ -79,10 +85,12 @@ function buildLocalSeats(gameType: GameType, mode: PlayMode, count: number): Pla
     gameType === 'othello' ||
     gameType === 'checkers' ||
     gameType === 'morris' ||
-    gameType === 'mancala'
+    gameType === 'mancala' ||
+    gameType === 'dots' ||
+    gameType === 'gomoku'
   ) {
     return [
-      { seatIndex: 0, id: 'local-0', name: 'مهره عاجی (شما)', color: 'ivory', isAI: false, connected: true },
+      { seatIndex: 0, id: 'local-0', name: `${heroName} (عاجی)`, color: 'ivory', isAI: false, connected: true },
       {
         seatIndex: 1,
         id: 'local-1',
@@ -96,7 +104,7 @@ function buildLocalSeats(gameType: GameType, mode: PlayMode, count: number): Pla
 
   if (gameType === 'connect4') {
     return [
-      { seatIndex: 0, id: 'local-0', name: 'شما (قرمز)', color: 'red', isAI: false, connected: true },
+      { seatIndex: 0, id: 'local-0', name: `${heroName} (قرمز)`, color: 'red', isAI: false, connected: true },
       {
         seatIndex: 1,
         id: 'local-1',
@@ -118,7 +126,7 @@ function buildLocalSeats(gameType: GameType, mode: PlayMode, count: number): Pla
     return {
       seatIndex: idx,
       id: `local-${idx}`,
-      name: idx === 0 ? `شما (${colorFa})` : isAI ? `ربات ${colorFa}` : `بازیکن ${idx + 1} (${colorFa})`,
+      name: idx === 0 ? `${heroName} (${colorFa})` : isAI ? `ربات ${colorFa}` : `بازیکن ${idx + 1} (${colorFa})`,
       color,
       isAI,
       connected: true,
@@ -126,8 +134,13 @@ function buildLocalSeats(gameType: GameType, mode: PlayMode, count: number): Pla
   });
 }
 
-function createInitialGameState(gameType: GameType, mode: PlayMode, count: number): UnifiedGameState {
-  const seats = buildLocalSeats(gameType, mode, count);
+function createInitialGameState(
+  gameType: GameType,
+  mode: PlayMode,
+  count: number,
+  heroName = 'شما'
+): UnifiedGameState {
+  const seats = buildLocalSeats(gameType, mode, count, heroName);
   if (gameType === 'ludo') return createLudoState(seats);
   if (gameType === 'snakes') return createSnakesState(seats);
   if (gameType === 'backgammon') return createBackgammonState(seats);
@@ -137,10 +150,13 @@ function createInitialGameState(gameType: GameType, mode: PlayMode, count: numbe
   if (gameType === 'checkers') return createCheckersState(seats);
   if (gameType === 'morris') return createMorrisState(seats);
   if (gameType === 'mancala') return createMancalaState(seats);
+  if (gameType === 'dots') return createDotsState(seats);
+  if (gameType === 'gomoku') return createGomokuState(seats);
   return createMastermindState(seats);
 }
 
 export default function App() {
+  const account = useUserAccount();
   const [selectedGame, setSelectedGame] = useState<GameType>(() => parseGameParam());
 
   const [selectedMode, setSelectedMode] = useState<PlayMode>('ai');
@@ -162,6 +178,8 @@ export default function App() {
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideGame, setGuideGame] = useState<GameType>(() => parseGameParam());
+  const [hubOpen, setHubOpen] = useState(false);
+  const [hubTab, setHubTab] = useState<HubTab>('shop');
   const [isOnlineGame, setIsOnlineGame] = useState(false);
   const [selectedBgPoint, setSelectedBgPoint] = useState<number | null>(null);
   const [selectedGridCell, setSelectedGridCell] = useState<[number, number] | null>(null);
@@ -173,6 +191,7 @@ export default function App() {
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('iso');
   const [diceRollSeq, setDiceRollSeq] = useState(0);
   const [muted, setMuted] = useState(false);
+  const recordedMatchRef = useRef(false);
 
   const { isInstallable, install } = usePWAInstall();
 
@@ -201,6 +220,7 @@ export default function App() {
       soundEngine.playVictory();
       setAppScreen('gameover');
     } else {
+      recordedMatchRef.current = false;
       setAppScreen('playing');
     }
   }, []);
@@ -212,21 +232,32 @@ export default function App() {
     document.body.dataset.state = appScreen;
   }, [appScreen]);
 
+  // Record match outcome & reward coins/ELO when a game finishes
+  useEffect(() => {
+    if (appScreen === 'gameover' && gameState && gameState.phase === 'finished' && !recordedMatchRef.current) {
+      recordedMatchRef.current = true;
+      const mySeat = isOnlineGame ? (mp.mySeatIndex ?? 0) : 0;
+      const didWin = gameState.winnerIndex === mySeat;
+      void account.recordMatchOutcome(gameState.gameType, didWin);
+    }
+  }, [appScreen, gameState, isOnlineGame, mp.mySeatIndex, account]);
+
   const startOfflineGame = useCallback(
     (game: GameType = selectedGame, mode: PlayMode = selectedMode === 'online' ? 'ai' : selectedMode, count: number = playerCount) => {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+      recordedMatchRef.current = false;
       setIsOnlineGame(false);
       setSelectedGame(game);
       setSelectedBgPoint(null);
       setSelectedGridCell(null);
       setSelectedMorrisNode(null);
       setMastermindDraft({ guess: [null, null, null, null], slot: 0 });
-      setGameState(createInitialGameState(game, mode, count));
+      setGameState(createInitialGameState(game, mode, count, account.profile.displayName));
       setAppScreen('playing');
     },
-    [selectedGame, selectedMode, playerCount]
+    [selectedGame, selectedMode, playerCount, account.profile.displayName]
   );
 
   const handleRollDice = useCallback(() => {
@@ -470,9 +501,54 @@ export default function App() {
           soundEngine.playVictory();
           setTimeout(() => setAppScreen('gameover'), 450);
         }
+        return;
+      }
+
+      if (gameState.gameType === 'gomoku') {
+        if (gameState.board[row]?.[col] !== null) return;
+
+        if (isOnlineGame) {
+          soundEngine.playPieceHop(1.08);
+          mp.sendGomokuPlace(row, col);
+          return;
+        }
+        const next = applyGomokuMove(gameState, row, col);
+        if (next === gameState) return;
+        soundEngine.playPieceHop(1.08);
+        setGameState(next);
+        if (next.phase === 'finished') {
+          soundEngine.playVictory();
+          setTimeout(() => setAppScreen('gameover'), 450);
+        }
       }
     },
     [gameState, appScreen, selectedGridCell, isOnlineGame, mp]
+  );
+
+  const handleSelectDotsEdge = useCallback(
+    (edgeIndex: number) => {
+      if (!gameState || appScreen !== 'playing' || gameState.gameType !== 'dots' || gameState.phase !== 'move') return;
+      const turn = gameState.turnIndex;
+      if (isOnlineGame && mp.mySeatIndex !== turn) return;
+      if (gameState.players[turn]?.isAI) return;
+      if (gameState.edges[edgeIndex] !== null) return;
+
+      if (isOnlineGame) {
+        soundEngine.playPieceHop(1.12);
+        mp.sendDotsLine(edgeIndex);
+        return;
+      }
+      const { state: next, claimedCount } = applyDotsMove(gameState, edgeIndex);
+      if (next === gameState) return;
+      if (claimedCount > 0) soundEngine.playCapture();
+      else soundEngine.playPieceHop(1.12);
+      setGameState(next);
+      if (next.phase === 'finished') {
+        soundEngine.playVictory();
+        setTimeout(() => setAppScreen('gameover'), 450);
+      }
+    },
+    [gameState, appScreen, isOnlineGame, mp]
   );
 
   const handleSelectConnect4Col = useCallback(
@@ -780,6 +856,29 @@ export default function App() {
             setTimeout(() => setAppScreen('gameover'), 450);
           }
         }
+      } else if (gameState.gameType === 'dots') {
+        const edgeIdx = chooseDotsAIMove(gameState);
+        if (edgeIdx !== null) {
+          const { state: next, claimedCount } = applyDotsMove(gameState, edgeIdx);
+          if (claimedCount > 0) soundEngine.playCapture();
+          else soundEngine.playPieceHop(1.12);
+          setGameState(next);
+          if (next.phase === 'finished') {
+            soundEngine.playVictory();
+            setTimeout(() => setAppScreen('gameover'), 450);
+          }
+        }
+      } else if (gameState.gameType === 'gomoku') {
+        const cell = chooseGomokuAIMove(gameState);
+        if (cell) {
+          const next = applyGomokuMove(gameState, cell[0], cell[1]);
+          soundEngine.playPieceHop(1.08);
+          setGameState(next);
+          if (next.phase === 'finished') {
+            soundEngine.playVictory();
+            setTimeout(() => setAppScreen('gameover'), 450);
+          }
+        }
       }
     }, 700);
 
@@ -797,6 +896,14 @@ export default function App() {
           soundEngine.setMuted(next);
           return next;
         });
+        return;
+      }
+
+      if (hubOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setHubOpen(false);
+        }
         return;
       }
 
@@ -834,7 +941,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [guideOpen, appScreen, lobbyOpen, selectedMode, startOfflineGame, handleRollDice]);
+  }, [hubOpen, guideOpen, appScreen, lobbyOpen, selectedMode, startOfflineGame, handleRollDice]);
 
   const handleToggleMute = () => {
     setMuted((prev) => {
@@ -848,7 +955,18 @@ export default function App() {
     setCameraPreset((prev) => (prev === 'iso' ? 'top' : prev === 'top' ? 'side' : 'iso'));
   };
 
-  const previewState = gameState ?? createInitialGameState(selectedGame, 'ai', playerCount);
+  const handleOpenHub = useCallback(
+    (tab: HubTab) => {
+      setHubTab(tab);
+      setHubOpen(true);
+      if (tab === 'leaderboard') {
+        void account.fetchLeaderboard();
+      }
+    },
+    [account]
+  );
+
+  const previewState = gameState ?? createInitialGameState(selectedGame, 'ai', playerCount, account.profile.displayName);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#161210]">
@@ -864,6 +982,7 @@ export default function App() {
         selectedMastermindSlot={mastermindDraft.slot}
         cameraPreset={cameraPreset}
         diceRollSeq={diceRollSeq}
+        equippedCosmetics={account.profile.equipped}
         onSelectLudoPawn={handleSelectLudoPawn}
         onSelectBgPoint={handleSelectBgPoint}
         onSelectGridCell={handleSelectGridCell}
@@ -871,6 +990,7 @@ export default function App() {
         onSelectMorrisNode={handleSelectMorrisNode}
         onSelectMancalaPit={handleSelectMancalaPit}
         onSelectMastermindSlot={handleSelectMastermindSlot}
+        onSelectDotsEdge={handleSelectDotsEdge}
       />
 
       {/* Title Screen */}
@@ -880,6 +1000,7 @@ export default function App() {
           selectedMode={selectedMode}
           playerCount={playerCount}
           isPWAInstallable={isInstallable}
+          profile={account.profile}
           onSelectGame={setSelectedGame}
           onSelectMode={setSelectedMode}
           onSelectPlayerCount={setPlayerCount}
@@ -889,6 +1010,7 @@ export default function App() {
             setGuideGame(selectedGame);
             setGuideOpen(true);
           }}
+          onOpenHub={handleOpenHub}
           onInstallPWA={install}
         />
       )}
@@ -934,6 +1056,7 @@ export default function App() {
           mode={appScreen}
           gameState={gameState}
           isOnline={isOnlineGame}
+          mySeatIndex={mp.mySeatIndex}
           onResume={() => setAppScreen('playing')}
           onRestart={() => startOfflineGame(gameState.gameType)}
           onSwitchGame={(gt) => startOfflineGame(gt)}
@@ -941,6 +1064,8 @@ export default function App() {
             setGuideGame(gameState.gameType);
             setGuideOpen(true);
           }}
+          onOpenShop={() => handleOpenHub('shop')}
+          onOpenLeaderboard={() => handleOpenHub('leaderboard')}
           onReturnToTitle={() => {
             if (isOnlineGame) {
               mp.leaveRoom();
@@ -979,6 +1104,27 @@ export default function App() {
           setGuideOpen(false);
           startOfflineGame(gt, selectedMode === 'online' ? 'ai' : selectedMode, playerCount);
         }}
+      />
+
+      {/* Community Hub Modal: Shop, Global Leaderboard & User Account Registration */}
+      <CommunityHubModal
+        isOpen={hubOpen}
+        initialTab={hubTab}
+        profile={account.profile}
+        leaderboard={account.leaderboard}
+        loading={account.loading}
+        feedback={account.feedback}
+        onClose={() => setHubOpen(false)}
+        onClearFeedback={account.clearFeedback}
+        onRefreshLeaderboard={account.fetchLeaderboard}
+        onRegister={account.registerAccount}
+        onLogin={account.loginAccount}
+        onLogout={account.logoutToGuest}
+        onUpdateProfile={account.updateProfileInfo}
+        onBuyItem={account.buyShopItem}
+        onEquipItem={account.equipShopItem}
+        onClaimDailyReward={account.claimDailyReward}
+        onClaimFreeBundle={account.claimFreeCoinBundle}
       />
     </main>
   );

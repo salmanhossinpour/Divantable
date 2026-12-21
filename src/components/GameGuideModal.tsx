@@ -157,6 +157,34 @@ const GAME_GUIDES: Record<GameType, GameGuideEntry> = {
     ],
     controls: 'رنگ‌ها را از نوار پایین انتخاب کنید یا برای تغییر یک خانه خاص روی جایگاه ۱ تا ۴ (در نوار یا صفحه ۳بعدی) بزنید و «ثبت حدس» را بزنید.',
   },
+  dots: {
+    id: 'dots',
+    shortTitle: 'نقطه‌بازی',
+    title: 'نقطه‌بازی سه‌بعدی',
+    players: '۲ نفره · با ربات / محلی / آنلاین',
+    winCondition: 'پس از بسته شدن تمام ۱۶ خانه، بازیکنی که خانه‌های بیشتری را تصاحب کرده باشد برنده است.',
+    steps: [
+      'در هر نوبت، یک خط افقی یا عمودی خالی بین دو ستون برنجی مجاور رسم کنید.',
+      'بازیکنی که چهارمین ضلع یک مربع ۱×۱ را کامل کند، صاحب آن خانه می‌شود و نشان مهره‌اش در آن قرار می‌گیرد.',
+      'تکمیل یک یا دو خانه با یک خط، یک «نوبت جایزه» به شما می‌دهد و باید بلافاصله خط بعدی را بکشید.',
+      'از کشیدن ضلع سوم خانه‌ها بدون ضرورت خودداری کنید تا حریف زنجیره‌ای از خانه‌ها را نگیرد.',
+    ],
+    controls: 'مستقیماً روی شیارهای خالی بین ستون‌های برنجی روی صفحه سه‌بعدی کلیک یا لمس کنید.',
+  },
+  gomoku: {
+    id: 'gomoku',
+    shortTitle: 'پنج در ردیف',
+    title: 'پنج در ردیف (گوموکو سه‌بعدی)',
+    players: '۲ نفره · با ربات / محلی / آنلاین',
+    winCondition: 'اولین بازیکنی که ۵ مهره هم‌رنگ خود را به‌صورت افقی، عمودی یا مورب بدون فاصله ردیف کند برنده است.',
+    steps: [
+      'بازی روی تقاطع‌های شبکه ۱۱×۱۱ انجام می‌شود و مهره‌های عاجی شروع‌کننده هستند.',
+      'مهره‌ها پس از قرار گرفتن روی صفحه حرکت نمی‌کنند یا حذف نمی‌شوند.',
+      'ایجاد «چهارِ دوسر باز» (۴ مهره پشت‌سرهم که هر دو طرفش خالی باشد) پیروزی قطعی در نوبت بعد را تضمین می‌کند.',
+      'هم‌زمان با گسترش خط خود، ردیف‌های ۳تایی و ۴تایی حریف را مسدود کنید.',
+    ],
+    controls: 'روی هر تقاطع خالی در صفحه سه‌بعدی ۱۱×۱۱ کلیک یا لمس کنید تا مهره شما قرار گیرد.',
+  },
 };
 
 const GUIDE_ORDER: GameType[] = [
@@ -170,6 +198,8 @@ const GUIDE_ORDER: GameType[] = [
   'morris',
   'mancala',
   'mastermind',
+  'dots',
+  'gomoku',
 ];
 
 export const GameGuideModal: React.FC<GameGuideModalProps> = ({
@@ -202,7 +232,7 @@ export const GameGuideModal: React.FC<GameGuideModalProps> = ({
               <h2 className="text-base sm:text-lg font-black text-[#f8f1e4]">
                 آموزش و قوانین بازی‌ها
               </h2>
-              <p className="text-[11px] text-[#b5a48e]">راهنمای کامل تمام ۱۰ بازی سه‌بعدی</p>
+              <p className="text-[11px] text-[#b5a48e]">راهنمای کامل تمام ۱۲ بازی سه‌بعدی</p>
             </div>
           </div>
           <button
@@ -217,8 +247,8 @@ export const GameGuideModal: React.FC<GameGuideModalProps> = ({
 
         {/* Scrollable selector + guide body */}
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 sm:gap-4 pl-0.5">
-          {/* 10-game 2x5 / 5x2 Selector Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 shrink-0">
+          {/* 12-game 3x4 / 6x2 Selector Grid */}
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 shrink-0">
             {GUIDE_ORDER.map((gt) => {
               const entry = GAME_GUIDES[gt];
               const selected = activeGame === gt;

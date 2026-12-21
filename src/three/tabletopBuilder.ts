@@ -4,6 +4,7 @@ import type { ChessPieceKind, PlayerColor } from '../game/types.ts';
 import { LADDERS, SNAKES, getSnakeBoardCoords } from '../game/snakesEngine.ts';
 import { MORRIS_NODE_COORDS } from '../game/morrisEngine.ts';
 import { MASTERMIND_COLORS } from '../game/mastermindEngine.ts';
+import type { PieceSkinId } from '../game/profileStore.ts';
 
 export const COLOR_PALETTE: Record<PlayerColor, number> = {
   red: 0xc93b31,
@@ -14,13 +15,34 @@ export const COLOR_PALETTE: Record<PlayerColor, number> = {
   ebony: 0x241d18,
 };
 
+let currentPieceSkin: PieceSkinId = 'ivory_ebony';
+
+export function setActivePieceSkin(skin: PieceSkinId) {
+  currentPieceSkin = skin;
+  if (skin === 'jade_amber') {
+    COLOR_PALETTE.ivory = 0xf6c863;
+    COLOR_PALETTE.ebony = 0x154734;
+  } else if (skin === 'royal_gold_silver') {
+    COLOR_PALETTE.ivory = 0xffe082;
+    COLOR_PALETTE.ebony = 0x2b3442;
+  } else if (skin === 'ruby_sapphire') {
+    COLOR_PALETTE.ivory = 0xffccd5;
+    COLOR_PALETTE.ebony = 0x1d3557;
+  } else {
+    COLOR_PALETTE.ivory = 0xf1e5cf;
+    COLOR_PALETTE.ebony = 0x241d18;
+  }
+}
+
 export function createColorMaterial(color: PlayerColor): THREE.MeshStandardMaterial {
   const isIvory = color === 'ivory';
   const isEbony = color === 'ebony';
+  const isMetallicSet = (isIvory || isEbony) && currentPieceSkin === 'royal_gold_silver';
+  const isGemSet = (isIvory || isEbony) && (currentPieceSkin === 'jade_amber' || currentPieceSkin === 'ruby_sapphire');
   return new THREE.MeshStandardMaterial({
     color: COLOR_PALETTE[color],
-    roughness: isIvory ? 0.24 : isEbony ? 0.34 : 0.28,
-    metalness: isEbony ? 0.08 : 0.05,
+    roughness: isMetallicSet ? 0.16 : isGemSet ? 0.14 : isIvory ? 0.24 : isEbony ? 0.34 : 0.28,
+    metalness: isMetallicSet ? 0.82 : isGemSet ? 0.22 : isEbony ? 0.08 : 0.05,
   });
 }
 
@@ -239,7 +261,7 @@ export function buildParlorEnvironment(
   envGroup.add(floor);
 
   scene.add(envGroup);
-  return envGroup;
+  return { envGroup, tableMat, floorMat };
 }
 
 export function gridCellToWorld(row: number, col: number, gridSize: number, boardSpan = 11.2): [number, number] {
@@ -1507,3 +1529,261 @@ export function buildMastermindScene(
     getSecretPegPos,
   };
 }
+
+export interface DotsSceneMap {
+  boardGroup: THREE.Group;
+  hitTargets: THREE.Mesh[]; // 40 edge hitboxes
+  edgeBars: THREE.Mesh[]; // 40 3D bridge bars
+  edgeRings: THREE.Mesh[]; // 40 subtle clickable indicator strips
+  boxTiles: THREE.Group[]; // 16 claimed box territory crests
+  ownerMaterials: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
+}
+
+export function buildDotsScene(
+  textures: ProceduralTextureSet,
+  brassMat: THREE.MeshStandardMaterial
+): DotsSceneMap {
+  const boardGroup = buildFramedSquareBoard(textures.dotsBoardMap, textures, brassMat);
+
+  const spacing = 2.1;
+  const toWorld = (idx: number) => (idx - 2) * spacing; // -4.2 .. +4.2
+
+  // 25 turned brass posts at the 5x5 grid vertices
+  const postBaseGeo = new THREE.CylinderGeometry(0.18, 0.21, 0.24, 18);
+  const postCapGeo = new THREE.SphereGeometry(0.16, 16, 12);
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      const wx = toWorld(c);
+      const wz = toWorld(r);
+      const base = new THREE.Mesh(postBaseGeo, brassMat);
+      base.position.set(wx, 0.38, wz);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      boardGroup.add(base);
+
+      const cap = new THREE.Mesh(postCapGeo, brassMat);
+      cap.position.set(wx, 0.54, wz);
+      cap.castShadow = true;
+      boardGroup.add(cap);
+    }
+  }
+
+  const p0Mat = new THREE.MeshStandardMaterial({
+    color: 0x2ea89c,
+    roughness: 0.24,
+    metalness: 0.14,
+  });
+  const p1Mat = new THREE.MeshStandardMaterial({
+    color: 0xd95343,
+    roughness: 0.24,
+    metalness: 0.14,
+  });
+
+  const hitTargets: THREE.Mesh[] = [];
+  const edgeBars: THREE.Mesh[] = [];
+  const edgeRings: THREE.Mesh[] = [];
+
+  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+  const hBarGeo = new THREE.BoxGeometry(spacing - 0.32, 0.2, 0.22);
+  const vBarGeo = new THREE.BoxGeometry(0.22, 0.2, spacing - 0.32);
+  const hHitGeo = new THREE.BoxGeometry(spacing - 0.15, 0.45, 0.72);
+  const vHitGeo = new THREE.BoxGeometry(0.72, 0.45, spacing - 0.15);
+  const hRingGeo = new THREE.PlaneGeometry(spacing - 0.48, 0.18);
+  const vRingGeo = new THREE.PlaneGeometry(0.18, spacing - 0.48);
+
+  // 0..19: Horizontal edges (5 rows x 4 cols)
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 4; c++) {
+      const idx = r * 4 + c;
+      const wx = (toWorld(c) + toWorld(c + 1)) / 2;
+      const wz = toWorld(r);
+
+      const bar = new THREE.Mesh(hBarGeo, p0Mat);
+      bar.position.set(wx, 0.37, wz);
+      bar.castShadow = true;
+      bar.receiveShadow = true;
+      bar.visible = false;
+      boardGroup.add(bar);
+      edgeBars[idx] = bar;
+
+      const ring = new THREE.Mesh(
+        hRingGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xf4c556,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.48,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(wx, 0.275, wz);
+      ring.visible = false;
+      boardGroup.add(ring);
+      edgeRings[idx] = ring;
+
+      const hit = new THREE.Mesh(hHitGeo, hitMat);
+      hit.position.set(wx, 0.45, wz);
+      hit.userData = { kind: 'dots_edge', edgeIndex: idx };
+      boardGroup.add(hit);
+      hitTargets[idx] = hit;
+    }
+  }
+
+  // 20..39: Vertical edges (4 rows x 5 cols)
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 5; c++) {
+      const idx = 20 + r * 5 + c;
+      const wx = toWorld(c);
+      const wz = (toWorld(r) + toWorld(r + 1)) / 2;
+
+      const bar = new THREE.Mesh(vBarGeo, p0Mat);
+      bar.position.set(wx, 0.37, wz);
+      bar.castShadow = true;
+      bar.receiveShadow = true;
+      bar.visible = false;
+      boardGroup.add(bar);
+      edgeBars[idx] = bar;
+
+      const ring = new THREE.Mesh(
+        vRingGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xf4c556,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.48,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(wx, 0.275, wz);
+      ring.visible = false;
+      boardGroup.add(ring);
+      edgeRings[idx] = ring;
+
+      const hit = new THREE.Mesh(vHitGeo, hitMat);
+      hit.position.set(wx, 0.45, wz);
+      hit.userData = { kind: 'dots_edge', edgeIndex: idx };
+      boardGroup.add(hit);
+      hitTargets[idx] = hit;
+    }
+  }
+
+  // 16 Box territory tiles
+  const boxTiles: THREE.Group[] = [];
+  const tileGeo = new THREE.BoxGeometry(spacing - 0.52, 0.12, spacing - 0.52);
+  const medallionGeo = new THREE.CylinderGeometry(0.32, 0.36, 0.08, 20);
+
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      const boxIdx = r * 4 + c;
+      const wx = (toWorld(c) + toWorld(c + 1)) / 2;
+      const wz = (toWorld(r) + toWorld(r + 1)) / 2;
+
+      const grp = new THREE.Group();
+      grp.position.set(wx, 0.265, wz);
+
+      const slab = new THREE.Mesh(tileGeo, p0Mat);
+      slab.position.y = 0.06;
+      slab.name = 'boxSlab';
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      grp.add(slab);
+
+      const med = new THREE.Mesh(medallionGeo, brassMat);
+      med.position.y = 0.14;
+      grp.add(med);
+
+      grp.visible = false;
+      boardGroup.add(grp);
+      boxTiles[boxIdx] = grp;
+    }
+  }
+
+  return {
+    boardGroup,
+    hitTargets,
+    edgeBars,
+    edgeRings,
+    boxTiles,
+    ownerMaterials: [p0Mat, p1Mat],
+  };
+}
+
+export interface GomokuInteraction {
+  hitTargets: THREE.Mesh[];
+  highlightRings: THREE.Mesh[][];
+}
+
+export function buildGomokuInteraction(boardGroup: THREE.Group): GomokuInteraction {
+  const hitTargets: THREE.Mesh[] = [];
+  const highlightRings: THREE.Mesh[][] = Array.from({ length: 11 }, () => []);
+  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+  const cell = 10.6 / 11;
+  const hitGeo = new THREE.BoxGeometry(cell * 0.94, 0.35, cell * 0.94);
+  const ringGeo = new THREE.RingGeometry(0.3, 0.4, 22);
+
+  for (let r = 0; r < 11; r++) {
+    for (let c = 0; c < 11; c++) {
+      const [wx, wz] = gridCellToWorld(r, c, 11);
+      const hit = new THREE.Mesh(hitGeo, hitMat);
+      hit.position.set(wx, 0.38, wz);
+      hit.userData = { kind: 'gomoku_cell', row: r, col: c };
+      boardGroup.add(hit);
+      hitTargets.push(hit);
+
+      const ring = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xf4c556,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.92,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(wx, 0.28, wz);
+      ring.visible = false;
+      boardGroup.add(ring);
+      highlightRings[r][c] = ring;
+    }
+  }
+
+  return { hitTargets, highlightRings };
+}
+
+export function createGomokuStone(
+  owner: 0 | 1,
+  textures: ProceduralTextureSet,
+  brassMat: THREE.MeshStandardMaterial
+): THREE.Group {
+  const group = new THREE.Group();
+  const mat = createColorMaterial(owner === 0 ? 'ivory' : 'ebony');
+
+  // Classic biconvex Go stone
+  const stone = new THREE.Mesh(new THREE.SphereGeometry(0.39, 22, 16), mat);
+  stone.scale.set(1, 0.46, 1);
+  stone.position.y = 0.16;
+  stone.castShadow = true;
+  stone.receiveShadow = true;
+  group.add(stone);
+
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.02, 8, 18), brassMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 0.33;
+  group.add(collar);
+
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.42, 16),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowMap,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+    })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.01;
+  group.add(shadow);
+
+  return group;
+}
+

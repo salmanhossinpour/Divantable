@@ -579,6 +579,39 @@ export const GameHud: React.FC<GameHudProps> = ({
                   )}
                 </div>
               )}
+
+              {gameState.gameType === 'dots' && (
+                <div className="flex items-center justify-between w-full gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-mono-num">
+                    <span className="px-2.5 py-1.5 rounded-lg bg-[#251d17] border border-white/10 text-[#f1e5cf] font-bold">
+                      خانه عاجی: {gameState.scores[0]}
+                    </span>
+                    <span className="px-2.5 py-1.5 rounded-lg bg-[#251d17] border border-white/10 text-[#d4a84f] font-bold">
+                      خانه آبنوس: {gameState.scores[1]}
+                    </span>
+                  </div>
+                  <span className="text-xs text-[#cbbca8]">
+                    {isMyTurn
+                      ? 'یک خط خالی بین دو ستون برنجی را لمس کنید (تکمیل خانه = جایزه نوبت)'
+                      : 'در انتظار کشیدن خط توسط حریف...'}
+                  </span>
+                </div>
+              )}
+
+              {gameState.gameType === 'gomoku' && (
+                <div className="flex items-center justify-between w-full gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#f8f1e4]">
+                    <span className="px-2.5 py-1 rounded-lg bg-[#251d17] border border-[#d4a84f]/30 text-[#f6d07a]">
+                      هدف: ۵ مهره در یک ردیف
+                    </span>
+                  </div>
+                  <span className="text-xs text-[#cbbca8]">
+                    {isMyTurn
+                      ? 'روی یکی از تقاطع‌های خالی صفحه ۱۱×۱۱ کلیک یا لمس کنید'
+                      : 'در انتظار گذاشتن مهره توسط حریف...'}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         )}

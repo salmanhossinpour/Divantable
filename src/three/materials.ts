@@ -9,6 +9,8 @@ export interface ProceduralTextureSet {
   chessBoardMap: THREE.CanvasTexture;
   othelloBoardMap: THREE.CanvasTexture;
   morrisBoardMap: THREE.CanvasTexture;
+  dotsBoardMap: THREE.CanvasTexture;
+  gomokuBoardMap: THREE.CanvasTexture;
   diceFaceMaterials: THREE.MeshStandardMaterial[];
   dispose: () => void;
 }
@@ -536,6 +538,120 @@ function createDiceFaceMaterial(value: number, maxAnisotropy: number): THREE.Mes
   });
 }
 
+function createDotsBoardTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 40, size / 2, size / 2, size * 0.72);
+  grad.addColorStop(0, '#f5ecd9');
+  grad.addColorStop(1, '#decbb0');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = '#c59b47';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, size - 8, size - 8);
+
+  // 5x5 dot grid mapped across [-4.2..+4.2] on a 10.6 world board
+  const toPx = (idx: number) => {
+    const world = (idx - 2) * 2.1; // -4.2 .. +4.2
+    return ((world + 5.3) / 10.6) * size;
+  };
+
+  // Dashed guide channels between dots
+  ctx.strokeStyle = 'rgba(90, 62, 38, 0.28)';
+  ctx.lineWidth = 10;
+  ctx.setLineDash([14, 12]);
+  for (let r = 0; r < 5; r++) {
+    ctx.beginPath();
+    ctx.moveTo(toPx(0), toPx(r));
+    ctx.lineTo(toPx(4), toPx(r));
+    ctx.stroke();
+  }
+  for (let c = 0; c < 5; c++) {
+    ctx.beginPath();
+    ctx.moveTo(toPx(c), toPx(0));
+    ctx.lineTo(toPx(c), toPx(4));
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      ctx.beginPath();
+      ctx.arc(toPx(c), toPx(r), 16, 0, Math.PI * 2);
+      ctx.fillStyle = '#3b2416';
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+function createGomokuBoardTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const cell = size / 11;
+
+  // Warm Kaya wood surface
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 50, size / 2, size / 2, size * 0.75);
+  grad.addColorStop(0, '#e3be82');
+  grad.addColorStop(1, '#c89c5d');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = '#3b2416';
+  ctx.lineWidth = 3.5;
+
+  const first = 0.5 * cell;
+  const last = 10.5 * cell;
+
+  for (let i = 0; i < 11; i++) {
+    const pos = (i + 0.5) * cell;
+    ctx.beginPath();
+    ctx.moveTo(first, pos);
+    ctx.lineTo(last, pos);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(pos, first);
+    ctx.lineTo(pos, last);
+    ctx.stroke();
+  }
+
+  // 5 Hoshi star points
+  for (const [r, c] of [
+    [2, 2],
+    [2, 8],
+    [5, 5],
+    [8, 2],
+    [8, 8],
+  ]) {
+    ctx.beginPath();
+    ctx.arc((c + 0.5) * cell, (r + 0.5) * cell, 8.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#2b180d';
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = '#c59b47';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, size - 8, size - 8);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTextureSet {
   const { walnutMap, walnutBump } = createWoodTextures(maxAnisotropy);
   const contactShadowMap = createContactShadowTexture();
@@ -544,6 +660,8 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   const chessBoardMap = createChessBoardTexture(maxAnisotropy);
   const othelloBoardMap = createOthelloBoardTexture(maxAnisotropy);
   const morrisBoardMap = createMorrisBoardTexture(maxAnisotropy);
+  const dotsBoardMap = createDotsBoardTexture(maxAnisotropy);
+  const gomokuBoardMap = createGomokuBoardTexture(maxAnisotropy);
 
   // BoxGeometry face order: [+X, -X, +Y, -Y, +Z, -Z]
   // Mapped to: +X=3, -X=4, +Y=1, -Y=6, +Z=2, -Z=5
@@ -565,6 +683,8 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     chessBoardMap,
     othelloBoardMap,
     morrisBoardMap,
+    dotsBoardMap,
+    gomokuBoardMap,
     diceFaceMaterials,
     dispose() {
       walnutMap.dispose();
@@ -575,6 +695,8 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
       chessBoardMap.dispose();
       othelloBoardMap.dispose();
       morrisBoardMap.dispose();
+      dotsBoardMap.dispose();
+      gomokuBoardMap.dispose();
       diceFaceMaterials.forEach((m) => {
         m.map?.dispose();
         m.dispose();

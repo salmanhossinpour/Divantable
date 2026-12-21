@@ -29,6 +29,8 @@ const GAME_LABELS: Record<GameType, string> = {
   morris: 'دوز ۹ تایی سه‌بعدی',
   mancala: 'منقله سه‌بعدی',
   mastermind: 'فکروبکر سه‌بعدی',
+  dots: 'نقطه‌بازی سه‌بعدی',
+  gomoku: 'پنج در ردیف سه‌بعدی',
 };
 
 const TWO_PLAYER_ONLY = (g: GameType) =>
@@ -39,7 +41,9 @@ const TWO_PLAYER_ONLY = (g: GameType) =>
   g === 'checkers' ||
   g === 'morris' ||
   g === 'mancala' ||
-  g === 'mastermind';
+  g === 'mastermind' ||
+  g === 'dots' ||
+  g === 'gomoku';
 
 export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
   isOpen,
@@ -235,7 +239,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                 <span>ساخت اتاق جدید</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {(['ludo', 'snakes', 'backgammon', 'chess', 'othello', 'connect4', 'checkers', 'morris', 'mancala', 'mastermind'] as GameType[]).map((gt) => (
+                {(['ludo', 'snakes', 'backgammon', 'chess', 'othello', 'connect4', 'checkers', 'morris', 'mancala', 'mastermind', 'dots', 'gomoku'] as GameType[]).map((gt) => (
                   <button
                     key={gt}
                     type="button"
@@ -243,7 +247,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                       setGameType(gt);
                       if (TWO_PLAYER_ONLY(gt)) setMaxPlayers(2);
                     }}
-                    className={`min-h-[40px] px-2 rounded-lg text-xs font-bold border transition-colors ${
+                    className={`min-h-[38px] px-2 rounded-lg text-xs font-bold border transition-colors ${
                       gameType === gt
                         ? 'bg-[#d4a84f] text-[#181310] border-[#d4a84f]'
                         : 'bg-[#2a211b] text-[#d9cebf] border-white/10'
@@ -267,6 +271,10 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                       ? 'دوز ۹ تایی'
                       : gt === 'mancala'
                       ? 'منقله'
+                      : gt === 'dots'
+                      ? 'نقطه‌بازی'
+                      : gt === 'gomoku'
+                      ? 'پنج در ردیف'
                       : 'فکروبکر'}
                   </button>
                 ))}

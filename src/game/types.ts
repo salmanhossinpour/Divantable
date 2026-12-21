@@ -8,7 +8,9 @@ export type GameType =
   | 'checkers'
   | 'morris'
   | 'mancala'
-  | 'mastermind';
+  | 'mastermind'
+  | 'dots'
+  | 'gomoku';
 export type PlayMode = 'ai' | 'local' | 'online';
 export type PlayerColor = 'red' | 'blue' | 'yellow' | 'green' | 'ivory' | 'ebony';
 
@@ -226,6 +228,35 @@ export interface MastermindState {
   turnCount: number;
 }
 
+export interface DotsState {
+  gameType: 'dots';
+  players: PlayerSeat[];
+  edges: (0 | 1 | null)[]; // 40 edges: 0..19 horizontal (5 rows x 4 cols), 20..39 vertical (4 rows x 5 cols)
+  boxes: (0 | 1 | null)[]; // 16 boxes (4x4 grid)
+  scores: [number, number];
+  turnIndex: 0 | 1;
+  phase: 'move' | 'finished';
+  winnerIndex: 0 | 1 | null;
+  isDraw: boolean;
+  lastEdge: number | null;
+  lastEvent: string;
+  turnCount: number;
+}
+
+export interface GomokuState {
+  gameType: 'gomoku';
+  players: PlayerSeat[];
+  board: (0 | 1 | null)[][]; // 11x11 grid
+  turnIndex: 0 | 1;
+  phase: 'move' | 'finished';
+  winnerIndex: 0 | 1 | null;
+  isDraw: boolean;
+  winningCells: [number, number][];
+  lastMove: [number, number] | null;
+  lastEvent: string;
+  turnCount: number;
+}
+
 export type UnifiedGameState =
   | LudoState
   | SnakesState
@@ -236,7 +267,9 @@ export type UnifiedGameState =
   | CheckersState
   | MorrisState
   | MancalaState
-  | MastermindState;
+  | MastermindState
+  | DotsState
+  | GomokuState;
 
 export interface RoomSummary {
   code: string;
@@ -264,7 +297,9 @@ export type ClientMessage =
   | { type: 'morris_action'; code: string; playerId: string; to: number; from?: number }
   | { type: 'mancala_sow'; code: string; playerId: string; pitIndex: number }
   | { type: 'mastermind_secret'; code: string; playerId: string; secret: [number, number, number, number] }
-  | { type: 'mastermind_guess'; code: string; playerId: string; guess: [number, number, number, number] };
+  | { type: 'mastermind_guess'; code: string; playerId: string; guess: [number, number, number, number] }
+  | { type: 'dots_line'; code: string; playerId: string; edgeIndex: number }
+  | { type: 'gomoku_place'; code: string; playerId: string; row: number; col: number };
 
 export type ServerMessage =
   | { type: 'rooms_list'; rooms: RoomSummary[] }

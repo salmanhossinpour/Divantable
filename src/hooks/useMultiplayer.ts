@@ -34,8 +34,17 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
       return;
     }
 
+    const envWsUrl = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    const wsUrl = envWsUrl || `${proto}//${window.location.host}/ws`;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      setConnected(false);
+      setErrorMessage('سرور چندنفره آنلاین در این میزبان فعال نیست. لطفاً با ربات یا محلی بازی کنید.');
+      return;
+    }
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -63,6 +72,11 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
       } catch {
         // ignore malformed packets
       }
+    };
+
+    ws.onerror = () => {
+      setConnected(false);
+      setErrorMessage('اتصال به سرور آنلاین برقرار نشد. از نسخه سرویس (Docker / Render) یا متغیر VITE_WS_URL استفاده کنید.');
     };
 
     ws.onclose = () => {
@@ -210,6 +224,22 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
     [activeRoom, sendMessage, playerId]
   );
 
+  const sendDotsLine = useCallback(
+    (edgeIndex: number) => {
+      if (!activeRoom) return;
+      sendMessage({ type: 'dots_line', code: activeRoom.code, playerId, edgeIndex });
+    },
+    [activeRoom, sendMessage, playerId]
+  );
+
+  const sendGomokuPlace = useCallback(
+    (row: number, col: number) => {
+      if (!activeRoom) return;
+      sendMessage({ type: 'gomoku_place', code: activeRoom.code, playerId, row, col });
+    },
+    [activeRoom, sendMessage, playerId]
+  );
+
   return {
     playerId,
     connected,
@@ -235,5 +265,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
     sendMancalaSow,
     sendMastermindSecret,
     sendMastermindGuess,
+    sendDotsLine,
+    sendGomokuPlace,
   };
 }

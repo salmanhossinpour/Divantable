@@ -6,7 +6,9 @@ import { createProceduralTextureSet } from '../three/materials.ts';
 import {
   buildBackgammonBoard,
   buildConnect4Scene,
+  buildDotsScene,
   buildFramedSquareBoard,
+  buildGomokuInteraction,
   buildGrid8x8Interaction,
   buildMancalaScene,
   buildMastermindScene,
@@ -18,21 +20,26 @@ import {
   createChessPieceMesh,
   createConnect4Token,
   createDiceGroup,
+  createGomokuStone,
   createMorrisStone,
   createOthelloDisc,
   createTurnedPawn,
   getDiceTargetEuler,
   gridCellToWorld,
+  setActivePieceSkin,
 } from '../three/tabletopBuilder.ts';
 import type {
   BackgammonGeometryMap,
   Connect4SceneMap,
+  DotsSceneMap,
+  GomokuInteraction,
   Grid8x8Interaction,
   MancalaSceneMap,
   MastermindSceneMap,
   MorrisInteraction,
 } from '../three/tabletopBuilder.ts';
 import type { ChessPieceKind, GameType, UnifiedGameState } from '../game/types.ts';
+import type { EquippedCosmetics } from '../game/profileStore.ts';
 import {
   getBoardSlotForSeat,
   getLudoTrackIndex,
@@ -51,6 +58,7 @@ interface ThreeTabletopCanvasProps {
   activeGameType: GameType;
   gameState: UnifiedGameState | null;
   appScreen: 'title' | 'playing' | 'paused' | 'gameover' | 'lobby';
+  equippedCosmetics?: EquippedCosmetics;
   selectedBgPoint: number | null;
   selectedGridCell: [number, number] | null;
   selectedMorrisNode: number | null;
@@ -65,6 +73,7 @@ interface ThreeTabletopCanvasProps {
   onSelectMorrisNode: (nodeIndex: number) => void;
   onSelectMancalaPit: (pitIndex: number) => void;
   onSelectMastermindSlot: (slotIndex: number) => void;
+  onSelectDotsEdge: (edgeIndex: number) => void;
 }
 
 // Module-scoped scratch objects to ensure zero GC inside the render loop
@@ -93,6 +102,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
   activeGameType,
   gameState,
   appScreen,
+  equippedCosmetics,
   selectedBgPoint,
   selectedGridCell,
   selectedMorrisNode,
@@ -107,6 +117,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
   onSelectMorrisNode,
   onSelectMancalaPit,
   onSelectMastermindSlot,
+  onSelectDotsEdge,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
@@ -114,6 +125,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     activeGameType,
     gameState,
     appScreen,
+    equippedCosmetics,
     selectedBgPoint,
     selectedGridCell,
     selectedMorrisNode,
@@ -128,11 +140,13 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     onSelectMorrisNode,
     onSelectMancalaPit,
     onSelectMastermindSlot,
+    onSelectDotsEdge,
   });
   propsRef.current = {
     activeGameType,
     gameState,
     appScreen,
+    equippedCosmetics,
     selectedBgPoint,
     selectedGridCell,
     selectedMorrisNode,
@@ -147,6 +161,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     onSelectMorrisNode,
     onSelectMancalaPit,
     onSelectMastermindSlot,
+    onSelectDotsEdge,
   };
 
   // Trigger flags read by the persistent WebGL engine
@@ -159,6 +174,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
   }, [
     activeGameType,
     gameState,
+    equippedCosmetics,
     selectedBgPoint,
     selectedGridCell,
     selectedMorrisNode,
@@ -255,7 +271,8 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
       metalness: 0.88,
     });
 
-    buildParlorEnvironment(scene, textures, brassMat);
+    const parlorEnv = buildParlorEnvironment(scene, textures, brassMat);
+    let lastPieceSkin = '';
 
     // Root groups for each of the 9 games
     const ludoGroup = buildFramedSquareBoard(textures.ludoBoardMap, textures, brassMat);
@@ -282,6 +299,11 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
 
     const mastermindMap: MastermindSceneMap = buildMastermindScene(textures, brassMat);
 
+    const dotsMap: DotsSceneMap = buildDotsScene(textures, brassMat);
+
+    const gomokuGroup = buildFramedSquareBoard(textures.gomokuBoardMap, textures, brassMat);
+    const gomokuInteraction: GomokuInteraction = buildGomokuInteraction(gomokuGroup);
+
     scene.add(ludoGroup);
     scene.add(snakesGroup);
     scene.add(bgMap.boardGroup);
@@ -292,6 +314,8 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     scene.add(morrisGroup);
     scene.add(mancalaMap.boardGroup);
     scene.add(mastermindMap.boardGroup);
+    scene.add(dotsMap.boardGroup);
+    scene.add(gomokuGroup);
 
     // Dynamic piece containers
     const ludoPawnsLayer = new THREE.Group();
@@ -308,6 +332,8 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     checkersGroup.add(checkersPiecesLayer);
     const morrisStonesLayer = new THREE.Group();
     morrisGroup.add(morrisStonesLayer);
+    const gomokuStonesLayer = new THREE.Group();
+    gomokuGroup.add(gomokuStonesLayer);
 
     // Two 3D Dice resting cleanly at board side
     const dice1 = createDiceGroup(textures);
@@ -327,6 +353,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     const connect4TokenMeshes = new Map<string, { group: THREE.Group; targetPos: THREE.Vector3 }>();
     const checkersPieceMeshes = new Map<string, { group: THREE.Group; isKing: boolean; targetPos: THREE.Vector3 }>();
     const morrisStoneMeshes = new Map<string, THREE.Group>();
+    const gomokuStoneMeshes = new Map<string, THREE.Group>();
     let lastPawnLayoutSignature = '';
     let lastOthelloSig = '';
     let lastConnect4Sig = '';
@@ -376,7 +403,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
         if (preset === 'side') return { pos: [-9.5 * distMult, 9.0 * distMult, 10.5 * distMult], look: [0.1, 0.2, 0] };
         return { pos: [0.1, 13.2 * distMult, 10.6 * distMult], look: [0.1, 0.2, 0] };
       }
-      // Ludo, Snakes, Chess, Othello, Checkers, Morris
+      // Ludo, Snakes, Chess, Othello, Checkers, Morris, Dots, Gomoku
       if (preset === 'top') return { pos: [0, 16.0 * distMult, 0.35], look: [0, 0.2, 0] };
       if (preset === 'side') return { pos: [9.2 * distMult, 9.4 * distMult, 9.8 * distMult], look: [0, 0.2, 0] };
       return { pos: [0, 12.6 * distMult, 10.2 * distMult], look: [0, 0.2, 0] };
@@ -413,12 +440,75 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
       const {
         activeGameType: game,
         gameState: state,
+        equippedCosmetics: cosmetics,
         selectedBgPoint: selPt,
         selectedGridCell: selGrid,
         selectedMorrisNode: selMorris,
         draftMastermindGuess: draftMm,
         selectedMastermindSlot: selMmSlot,
       } = propsRef.current;
+
+      // Apply 3D Table & Rim Skin
+      const tableSkin = cosmetics?.tableSkin ?? 'walnut_classic';
+      if (tableSkin === 'royal_emerald') {
+        parlorEnv.tableMat.color.setHex(0x1b5c3b);
+        parlorEnv.tableMat.roughness = 0.48;
+        brassMat.color.setHex(0xe5b955);
+      } else if (tableSkin === 'persian_turquoise') {
+        parlorEnv.tableMat.color.setHex(0x185566);
+        parlorEnv.tableMat.roughness = 0.42;
+        brassMat.color.setHex(0x52dbc0);
+      } else if (tableSkin === 'crimson_palace') {
+        parlorEnv.tableMat.color.setHex(0x631d25);
+        parlorEnv.tableMat.roughness = 0.45;
+        brassMat.color.setHex(0xf2c15a);
+      } else if (tableSkin === 'obsidian_gold') {
+        parlorEnv.tableMat.color.setHex(0x222026);
+        parlorEnv.tableMat.roughness = 0.22;
+        brassMat.color.setHex(0xffd166);
+      } else {
+        parlorEnv.tableMat.color.setHex(0x9b806c);
+        parlorEnv.tableMat.roughness = 0.55;
+        brassMat.color.setHex(0xd4a84f);
+      }
+
+      // Apply 3D Dice Skin
+      const diceSkin = cosmetics?.diceSkin ?? 'bone_classic';
+      for (const dMat of textures.diceFaceMaterials) {
+        if (diceSkin === 'golden_dice') {
+          dMat.color.setHex(0xf4c759);
+          dMat.metalness = 0.65;
+          dMat.roughness = 0.2;
+        } else if (diceSkin === 'obsidian_dice') {
+          dMat.color.setHex(0x4a4552);
+          dMat.metalness = 0.48;
+          dMat.roughness = 0.22;
+        } else {
+          dMat.color.setHex(0xffffff);
+          dMat.metalness = 0.04;
+          dMat.roughness = 0.24;
+        }
+      }
+
+      // Apply 3D Piece Skin (clear cached piece meshes when skin changes so new materials take effect immediately)
+      const pieceSkin = cosmetics?.pieceSkin ?? 'ivory_ebony';
+      if (pieceSkin !== lastPieceSkin) {
+        lastPieceSkin = pieceSkin;
+        setActivePieceSkin(pieceSkin);
+        bgCheckersLayer.clear();
+        bgCheckerMeshes.length = 0;
+        chessPiecesLayer.clear();
+        chessPieceMeshes.clear();
+        othelloDiscsLayer.clear();
+        othelloDiscMeshes.clear();
+        lastOthelloSig = '';
+        checkersPiecesLayer.clear();
+        checkersPieceMeshes.clear();
+        morrisStonesLayer.clear();
+        morrisStoneMeshes.clear();
+        gomokuStonesLayer.clear();
+        gomokuStoneMeshes.clear();
+      }
 
       ludoGroup.visible = game === 'ludo';
       snakesGroup.visible = game === 'snakes';
@@ -430,6 +520,8 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
       morrisGroup.visible = game === 'morris';
       mancalaMap.boardGroup.visible = game === 'mancala';
       mastermindMap.boardGroup.visible = game === 'mastermind';
+      dotsMap.boardGroup.visible = game === 'dots';
+      gomokuGroup.visible = game === 'gomoku';
       interactables = [];
 
       // Position dice cleanly beside current board (hidden for diceless strategy games)
@@ -1178,6 +1270,95 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
           }
         }
       }
+
+      // 11. DOTS & BOXES SYNC
+      if (state.gameType === 'dots') {
+        const canAct = state.phase === 'move' && !state.players[state.turnIndex].isAI;
+        state.edges.forEach((owner, idx) => {
+          const bar = dotsMap.edgeBars[idx];
+          const ring = dotsMap.edgeRings[idx];
+          const hit = dotsMap.hitTargets[idx];
+          if (owner !== null) {
+            bar.material = dotsMap.ownerMaterials[owner];
+            bar.visible = true;
+            ring.visible = state.lastEdge === idx;
+            if (ring.visible) {
+              (ring.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
+            }
+          } else {
+            bar.visible = false;
+            ring.visible = canAct;
+            if (canAct) {
+              (ring.material as THREE.MeshBasicMaterial).color.setHex(0xf4c556);
+              interactables.push(hit);
+            }
+          }
+        });
+
+        state.boxes.forEach((owner, boxIdx) => {
+          const tile = dotsMap.boxTiles[boxIdx];
+          if (!tile) return;
+          if (owner === null) {
+            tile.visible = false;
+          } else {
+            const slab = tile.getObjectByName('boxSlab') as THREE.Mesh | undefined;
+            if (slab) slab.material = dotsMap.ownerMaterials[owner];
+            tile.visible = true;
+          }
+        });
+      }
+
+      // 12. GOMOKU (FIVE IN A ROW) SYNC
+      if (state.gameType === 'gomoku') {
+        const activeKeys = new Set<string>();
+        for (let r = 0; r < 11; r++) {
+          for (let c = 0; c < 11; c++) {
+            const owner = state.board[r][c];
+            const ring = gomokuInteraction.highlightRings[r][c];
+            ring.visible = false;
+            if (owner === null) continue;
+            const key = `${r}-${c}-${owner}`;
+            activeKeys.add(key);
+            if (!gomokuStoneMeshes.has(key)) {
+              const [wx, wz] = gridCellToWorld(r, c, 11);
+              const stone = createGomokuStone(owner, textures, brassMat);
+              stone.position.set(wx, 0.265, wz);
+              gomokuStonesLayer.add(stone);
+              gomokuStoneMeshes.set(key, stone);
+            }
+          }
+        }
+
+        for (const [key, mesh] of gomokuStoneMeshes.entries()) {
+          if (!activeKeys.has(key)) {
+            gomokuStonesLayer.remove(mesh);
+            gomokuStoneMeshes.delete(key);
+          }
+        }
+
+        if (state.lastMove) {
+          const [lr, lc] = state.lastMove;
+          const ring = gomokuInteraction.highlightRings[lr]?.[lc];
+          if (ring) {
+            (ring.material as THREE.MeshBasicMaterial).color.setHex(0x47d1b6);
+            ring.visible = true;
+          }
+        }
+
+        if (state.winningCells.length > 0) {
+          state.winningCells.forEach(([wr, wc]) => {
+            const ring = gomokuInteraction.highlightRings[wr]?.[wc];
+            if (ring) {
+              (ring.material as THREE.MeshBasicMaterial).color.setHex(0x63e28a);
+              ring.visible = true;
+            }
+          });
+        }
+
+        if (state.phase === 'move' && !state.players[state.turnIndex].isAI) {
+          interactables = [...gomokuInteraction.hitTargets];
+        }
+      }
     }
 
     syncSceneToState();
@@ -1224,7 +1405,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
         propsRef.current.onSelectBgPoint(hitData.pointIndex as number, true, false, hitData.owner as 0 | 1);
       } else if (hitData.kind === 'bg_bar') {
         propsRef.current.onSelectBgPoint(hitData.pointIndex as number, false, true, hitData.owner as 0 | 1);
-      } else if (hitData.kind === 'grid_cell') {
+      } else if (hitData.kind === 'grid_cell' || hitData.kind === 'gomoku_cell') {
         propsRef.current.onSelectGridCell(hitData.row as number, hitData.col as number);
       } else if (hitData.kind === 'c4_col') {
         propsRef.current.onSelectConnect4Col(hitData.col as number);
@@ -1234,6 +1415,8 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
         propsRef.current.onSelectMancalaPit(hitData.pitIndex as number);
       } else if (hitData.kind === 'mm_slot') {
         propsRef.current.onSelectMastermindSlot(hitData.col as number);
+      } else if (hitData.kind === 'dots_edge') {
+        propsRef.current.onSelectDotsEdge(hitData.edgeIndex as number);
       }
     };
 
