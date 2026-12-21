@@ -5,7 +5,7 @@ import type { GameType, RoomSummary } from '../game/types.ts';
 interface MultiplayerLobbyModalProps {
   isOpen: boolean;
   connected: boolean;
-  transport?: 'ws' | 'p2p' | null;
+  transport?: 'ws' | 'relay' | null;
   rooms: RoomSummary[];
   activeRoom: RoomSummary | null;
   myPlayerId: string;
@@ -119,8 +119,8 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
 
   const statusText = !connected
     ? 'در حال اتصال...'
-    : transport === 'p2p'
-    ? 'آنلاین مستقیم (P2P آماده ساخت و ورود با کد)'
+    : transport === 'relay'
+    ? 'آنلاین (آماده ساخت و ورود با کد اتاق)'
     : 'متصل به سرور آنلاین';
 
   return (
@@ -389,10 +389,10 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
               </div>
             </div>
 
-            {/* Public Rooms / P2P Tip */}
-            {transport === 'p2p' ? (
+            {/* Public Rooms / Relay Tip */}
+            {transport === 'relay' ? (
               <div className="rounded-xl bg-[#1d2b24] border border-[#45a874]/30 px-3 py-2 text-[11px] text-[#c8f0da] text-center">
-                روی این میزبان، بازی آنلاین مستقیم (WebRTC) بدون نیاز به سرور فعال است. اتاق بسازید و کد یا لینک دعوت را برای دوستتان بفرستید.
+                حالت آنلاین ابری (WSS) فعال است. اتاق بسازید و کد یا لینک دعوت را برای دوستتان بفرستید تا از هر شبکه و دستگاهی متصل شود.
               </div>
             ) : (
               <div className="flex flex-col gap-2">

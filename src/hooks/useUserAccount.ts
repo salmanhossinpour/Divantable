@@ -62,8 +62,14 @@ export function useUserAccount() {
 
   const clearFeedback = useCallback(() => setFeedback(null), []);
 
-  // Sync with backend on mount
+  // Sync with backend on mount (skip on static hosts unless VITE_API_URL is set)
   useEffect(() => {
+    const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+    const isStaticWithoutApi =
+      !API_BASE &&
+      (host.endsWith('.github.io') || host.endsWith('.pages.dev') || host.endsWith('.netlify.app'));
+    if (isStaticWithoutApi) return;
+
     let active = true;
     fetch(`${API_BASE}/api/profile/sync`, {
       method: 'POST',

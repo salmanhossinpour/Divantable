@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Peer, { type DataConnection } from 'peerjs';
 import {
   applyClientActionToState,
   createInitialRoomGameState,
@@ -9,6 +8,7 @@ import {
   sanitizeStateForSeat,
   stepRoomAI,
 } from '../game/roomHostCore.ts';
+import { RELAY_TOPIC_PREFIX, WssRelayClient } from '../game/wssRelay.ts';
 import type {
   ClientMessage,
   GameType,
@@ -19,14 +19,7 @@ import type {
   UnifiedGameState,
 } from '../game/types.ts';
 
-export type MultiplayerTransport = 'ws' | 'p2p' | null;
-
-const PEER_PREFIX = 'divantable-room-';
-
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-];
+export type MultiplayerTransport = 'ws' | 'relay' | null;
 
 function getOrCreatePlayerId(): string {
   if (typeof window === 'undefined') return 'player-ssr';
@@ -45,27 +38,34 @@ function isLikelyStaticHost(): boolean {
   return host.endsWith('.github.io') || host.endsWith('.pages.dev') || host.endsWith('.netlify.app');
 }
 
-interface P2PMember {
+function getRelayHostTopic(code: string): string {
+  return `${RELAY_TOPIC_PREFIX}/room/${code}/host`;
+}
+
+function getRelayClientTopic(code: string, playerId: string): string {
+  return `${RELAY_TOPIC_PREFIX}/room/${code}/client/${playerId}`;
+}
+
+interface RelayMember {
   id: string;
   name: string;
   color: PlayerColor;
   connected: boolean;
-  conn: DataConnection | null;
 }
 
-interface P2PRoomState {
+interface RelayRoomState {
   code: string;
   gameType: GameType;
   maxPlayers: number;
   hostId: string;
   hostName: string;
-  members: P2PMember[];
+  members: RelayMember[];
   status: 'waiting' | 'playing' | 'finished';
   state: UnifiedGameState | null;
   createdAt: number;
 }
 
-function toP2PRoomSummary(room: P2PRoomState): RoomSummary {
+function toRelayRoomSummary(room: RelayRoomState): RoomSummary {
   return {
     code: room.code,
     gameType: room.gameType,
@@ -116,9 +116,11 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
 
   const wsRef = useRef<WebSocket | null>(null);
   const wsFailedRef = useRef(false);
-  const peerRef = useRef<Peer | null>(null);
-  const guestConnRef = useRef<DataConnection | null>(null);
-  const hostRoomRef = useRef<P2PRoomState | null>(null);
+  const relayRef = useRef<WssRelayClient | null>(null);
+  const hostRoomRef = useRef<RelayRoomState | null>(null);
+  const guestCodeRef = useRef<string | null>(null);
+  const joinedRef = useRef(false);
+  const joinRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transportRef = useRef<MultiplayerTransport>(null);
   const callbackRef = useRef(onGameStateReceived);
@@ -129,65 +131,61 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
     setTransport(next);
   }, []);
 
-  const cleanupP2P = useCallback(() => {
+  const clearJoinTimers = useCallback(() => {
+    if (joinRetryTimerRef.current) {
+      clearTimeout(joinRetryTimerRef.current);
+      joinRetryTimerRef.current = null;
+    }
+  }, []);
+
+  const cleanupRelay = useCallback(() => {
+    clearJoinTimers();
     if (aiTimerRef.current) {
       clearTimeout(aiTimerRef.current);
       aiTimerRef.current = null;
     }
-    if (guestConnRef.current) {
-      try {
-        guestConnRef.current.close();
-      } catch {
-        // ignore
-      }
-      guestConnRef.current = null;
-    }
-    if (peerRef.current) {
-      try {
-        peerRef.current.destroy();
-      } catch {
-        // ignore
-      }
-      peerRef.current = null;
+    if (relayRef.current) {
+      relayRef.current.close();
+      relayRef.current = null;
     }
     hostRoomRef.current = null;
-  }, []);
+    guestCodeRef.current = null;
+    joinedRef.current = false;
+  }, [clearJoinTimers]);
 
-  const enableP2PMode = useCallback(() => {
-    setActiveTransport('p2p');
+  const enableRelayMode = useCallback(() => {
+    setActiveTransport('relay');
     setConnected(true);
     setErrorMessage(null);
   }, [setActiveTransport]);
 
-  const sendToPeerMember = useCallback((conn: DataConnection | null, msg: ServerMessage) => {
-    if (conn && conn.open) {
-      conn.send(msg);
-    }
+  const publishToGuest = useCallback((roomCode: string, guestPlayerId: string, msg: ServerMessage) => {
+    relayRef.current?.publish(getRelayClientTopic(roomCode, guestPlayerId), JSON.stringify(msg));
   }, []);
 
-  const broadcastP2PRoom = useCallback(
-    (room: P2PRoomState, msg: ServerMessage) => {
+  const broadcastRelayRoom = useCallback(
+    (room: RelayRoomState, msg: ServerMessage) => {
       if (msg.type === 'room_updated') {
         setActiveRoom(msg.room);
       }
       for (const m of room.members) {
         if (m.id !== playerId) {
-          sendToPeerMember(m.conn, msg);
+          publishToGuest(room.code, m.id, msg);
         }
       }
     },
-    [playerId, sendToPeerMember]
+    [playerId, publishToGuest]
   );
 
-  const broadcastP2PGameState = useCallback(
-    (room: P2PRoomState) => {
+  const broadcastRelayGameState = useCallback(
+    (room: RelayRoomState) => {
       if (!room.state) return;
       room.members.forEach((m, idx) => {
         const sanitized = sanitizeStateForSeat(room.state!, idx);
         if (m.id === playerId) {
           callbackRef.current(sanitized, room.code);
         } else {
-          sendToPeerMember(m.conn, {
+          publishToGuest(room.code, m.id, {
             type: 'game_state',
             state: sanitized,
             roomCode: room.code,
@@ -195,11 +193,11 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         }
       });
     },
-    [playerId, sendToPeerMember]
+    [playerId, publishToGuest]
   );
 
-  const scheduleP2PAI = useCallback(
-    (room: P2PRoomState) => {
+  const scheduleRelayAI = useCallback(
+    (room: RelayRoomState) => {
       if (aiTimerRef.current) {
         clearTimeout(aiTimerRef.current);
         aiTimerRef.current = null;
@@ -207,7 +205,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
       if (!room.state || room.state.phase === 'finished') {
         if (room.state?.phase === 'finished') {
           room.status = 'finished';
-          broadcastP2PRoom(room, { type: 'room_updated', room: toP2PRoomSummary(room) });
+          broadcastRelayRoom(room, { type: 'room_updated', room: toRelayRoomSummary(room) });
         }
         return;
       }
@@ -220,33 +218,32 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         const nextState = stepRoomAI(hostRoomRef.current.state);
         if (nextState !== hostRoomRef.current.state) {
           hostRoomRef.current.state = nextState;
-          broadcastP2PGameState(hostRoomRef.current);
-          scheduleP2PAI(hostRoomRef.current);
+          broadcastRelayGameState(hostRoomRef.current);
+          scheduleRelayAI(hostRoomRef.current);
         }
       }, 750);
     },
-    [broadcastP2PGameState, broadcastP2PRoom]
+    [broadcastRelayGameState, broadcastRelayRoom]
   );
 
-  const handleP2PHostMessage = useCallback(
-    (msg: ClientMessage, senderConn: DataConnection | null) => {
+  const handleRelayHostMessage = useCallback(
+    (msg: ClientMessage, fromRemotePlayerId: string | null) => {
       const room = hostRoomRef.current;
       if (!room) return;
 
       if (msg.type === 'join_room') {
         const existingIdx = room.members.findIndex((m) => m.id === msg.playerId);
         if (existingIdx !== -1) {
-          room.members[existingIdx].conn = senderConn;
           room.members[existingIdx].connected = true;
           if (room.state) room.state.players[existingIdx].connected = true;
-          sendToPeerMember(senderConn, {
+          publishToGuest(room.code, msg.playerId, {
             type: 'room_joined',
-            room: toP2PRoomSummary(room),
+            room: toRelayRoomSummary(room),
             seatIndex: existingIdx,
           });
-          broadcastP2PRoom(room, { type: 'room_updated', room: toP2PRoomSummary(room) });
+          broadcastRelayRoom(room, { type: 'room_updated', room: toRelayRoomSummary(room) });
           if (room.state) {
-            sendToPeerMember(senderConn, {
+            publishToGuest(room.code, msg.playerId, {
               type: 'game_state',
               state: sanitizeStateForSeat(room.state, existingIdx),
               roomCode: room.code,
@@ -256,11 +253,17 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         }
 
         if (room.status !== 'waiting') {
-          sendToPeerMember(senderConn, { type: 'error', message: 'این بازی هم‌اکنون در حال اجراست.' });
+          publishToGuest(room.code, msg.playerId, {
+            type: 'error',
+            message: 'این بازی هم‌اکنون در حال اجراست.',
+          });
           return;
         }
         if (room.members.length >= room.maxPlayers) {
-          sendToPeerMember(senderConn, { type: 'error', message: 'ظرفیت اتاق تکمیل است.' });
+          publishToGuest(room.code, msg.playerId, {
+            type: 'error',
+            message: 'ظرفیت اتاق تکمیل است.',
+          });
           return;
         }
 
@@ -271,33 +274,37 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
           name: msg.playerName.trim() || `بازیکن ${seatIndex + 1}`,
           color: colors[seatIndex],
           connected: true,
-          conn: senderConn,
         });
 
-        sendToPeerMember(senderConn, {
+        publishToGuest(room.code, msg.playerId, {
           type: 'room_joined',
-          room: toP2PRoomSummary(room),
+          room: toRelayRoomSummary(room),
           seatIndex,
         });
-        broadcastP2PRoom(room, { type: 'room_updated', room: toP2PRoomSummary(room) });
+        broadcastRelayRoom(room, { type: 'room_updated', room: toRelayRoomSummary(room) });
         return;
       }
 
       if (msg.type === 'leave_room') {
         if (msg.playerId === room.hostId) {
-          cleanupP2P();
+          cleanupRelay();
           setActiveRoom(null);
           setMySeatIndex(null);
           return;
         }
         room.members = room.members.filter((m) => m.id !== msg.playerId);
-        broadcastP2PRoom(room, { type: 'room_updated', room: toP2PRoomSummary(room) });
+        broadcastRelayRoom(room, { type: 'room_updated', room: toRelayRoomSummary(room) });
         return;
       }
 
       if (msg.type === 'start_room') {
         if (msg.playerId !== room.hostId) {
-          sendToPeerMember(senderConn, { type: 'error', message: 'فقط میزبان می‌تواند بازی را شروع کند.' });
+          if (fromRemotePlayerId) {
+            publishToGuest(room.code, fromRemotePlayerId, {
+              type: 'error',
+              message: 'فقط میزبان می‌تواند بازی را شروع کند.',
+            });
+          }
           return;
         }
         const colors = getColorsForGame(room.gameType, room.maxPlayers);
@@ -329,9 +336,9 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         room.state = createInitialRoomGameState(room.gameType, seats);
         room.status = 'playing';
         setErrorMessage(null);
-        broadcastP2PRoom(room, { type: 'room_updated', room: toP2PRoomSummary(room) });
-        broadcastP2PGameState(room);
-        scheduleP2PAI(room);
+        broadcastRelayRoom(room, { type: 'room_updated', room: toRelayRoomSummary(room) });
+        broadcastRelayGameState(room);
+        scheduleRelayAI(room);
         return;
       }
 
@@ -339,8 +346,11 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         if (!room.state || room.state.phase === 'finished') return;
         const currentSeat = room.state.players[room.state.turnIndex];
         if (!currentSeat || currentSeat.id !== msg.playerId) {
-          if (senderConn) {
-            sendToPeerMember(senderConn, { type: 'error', message: 'اکنون نوبت شما نیست.' });
+          if (fromRemotePlayerId) {
+            publishToGuest(room.code, fromRemotePlayerId, {
+              type: 'error',
+              message: 'اکنون نوبت شما نیست.',
+            });
           } else {
             setErrorMessage('اکنون نوبت شما نیست.');
           }
@@ -348,16 +358,16 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         }
         const nextState = applyClientActionToState(room.state, msg);
         room.state = nextState;
-        broadcastP2PGameState(room);
-        scheduleP2PAI(room);
+        broadcastRelayGameState(room);
+        scheduleRelayAI(room);
       }
     },
-    [broadcastP2PGameState, broadcastP2PRoom, cleanupP2P, scheduleP2PAI, sendToPeerMember]
+    [broadcastRelayGameState, broadcastRelayRoom, cleanupRelay, publishToGuest, scheduleRelayAI]
   );
 
   const connect = useCallback(() => {
     if (typeof window === 'undefined') return;
-    if (transportRef.current === 'p2p') {
+    if (transportRef.current === 'relay') {
       setConnected(true);
       return;
     }
@@ -365,9 +375,8 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
       return;
     }
 
-    // On GitHub Pages / static hosts without VITE_WS_URL, switch directly to serverless WebRTC P2P mode
     if (isLikelyStaticHost() || wsFailedRef.current) {
-      enableP2PMode();
+      enableRelayMode();
       return;
     }
 
@@ -379,7 +388,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
       ws = new WebSocket(wsUrl);
     } catch {
       wsFailedRef.current = true;
-      enableP2PMode();
+      enableRelayMode();
       return;
     }
     wsRef.current = ws;
@@ -393,9 +402,9 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
           // ignore
         }
         wsRef.current = null;
-        enableP2PMode();
+        enableRelayMode();
       }
-    }, 2200);
+    }, 2000);
 
     ws.onopen = () => {
       window.clearTimeout(fallbackTimer);
@@ -431,7 +440,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
       if (transportRef.current !== 'ws') {
         wsFailedRef.current = true;
         wsRef.current = null;
-        enableP2PMode();
+        enableRelayMode();
       }
     };
 
@@ -441,7 +450,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         setConnected(false);
       }
     };
-  }, [enableP2PMode, setActiveTransport]);
+  }, [enableRelayMode, setActiveTransport]);
 
   useEffect(() => {
     return () => {
@@ -449,19 +458,19 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         wsRef.current.close();
         wsRef.current = null;
       }
-      cleanupP2P();
+      cleanupRelay();
     };
-  }, [cleanupP2P]);
+  }, [cleanupRelay]);
 
   const sendMessage = useCallback(
     (msg: ClientMessage) => {
-      if (transportRef.current === 'p2p') {
+      if (transportRef.current === 'relay') {
         if (hostRoomRef.current) {
-          handleP2PHostMessage(msg, null);
-        } else if (guestConnRef.current && guestConnRef.current.open) {
-          guestConnRef.current.send(msg);
+          handleRelayHostMessage(msg, null);
+        } else if (guestCodeRef.current && relayRef.current?.isOpen) {
+          relayRef.current.publish(getRelayHostTopic(guestCodeRef.current), JSON.stringify(msg));
         } else {
-          setErrorMessage('اتصال مستقیم P2P هنوز آماده نشده است.');
+          setErrorMessage('اتصال آنلاین هنوز آماده نشده است.');
         }
         return;
       }
@@ -472,11 +481,11 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         connect();
       }
     },
-    [connect, handleP2PHostMessage]
+    [connect, handleRelayHostMessage]
   );
 
   const refreshRooms = useCallback(() => {
-    if (transportRef.current === 'p2p') {
+    if (transportRef.current === 'relay') {
       setConnected(true);
       return;
     }
@@ -493,73 +502,63 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         return;
       }
 
-      // Serverless WebRTC P2P host creation (works directly on GitHub Pages!)
-      enableP2PMode();
-      cleanupP2P();
-      setErrorMessage('در حال ساخت اتاق آنلاین P2P...');
+      // Serverless WSS Relay Host (works on GitHub Pages, mobile data, VPNs & strict NATs!)
+      enableRelayMode();
+      cleanupRelay();
+      setErrorMessage('در حال ساخت اتاق آنلاین...');
 
       const code = generateRoomCode();
       const maxP = isTwoPlayerOnlyGame(gameType) ? 2 : Math.min(4, Math.max(2, maxPlayers));
       const colors = getColorsForGame(gameType, maxP);
       const hostName = playerName.trim() || 'میزبان';
 
-      const peer = new Peer(`${PEER_PREFIX}${code}`, {
-        config: { iceServers: ICE_SERVERS },
-      });
-      peerRef.current = peer;
-
-      peer.on('open', () => {
-        const room: P2PRoomState = {
-          code,
-          gameType,
-          maxPlayers: maxP,
-          hostId: playerId,
-          hostName,
-          members: [
-            {
-              id: playerId,
-              name: hostName,
-              color: colors[0],
-              connected: true,
-              conn: null,
-            },
-          ],
-          status: 'waiting',
-          state: null,
-          createdAt: Date.now(),
-        };
-        hostRoomRef.current = room;
-        setActiveRoom(toP2PRoomSummary(room));
-        setMySeatIndex(0);
-        setConnected(true);
-        setErrorMessage(null);
-      });
-
-      peer.on('connection', (conn) => {
-        conn.on('data', (raw) => {
-          handleP2PHostMessage(raw as ClientMessage, conn);
-        });
-        conn.on('close', () => {
-          const room = hostRoomRef.current;
-          if (!room) return;
-          const member = room.members.find((m) => m.conn === conn);
-          if (member) {
-            member.connected = false;
-            member.conn = null;
-            if (room.state) {
-              const seat = room.state.players.find((p) => p.id === member.id);
-              if (seat) seat.connected = false;
-            }
-            broadcastP2PRoom(room, { type: 'room_updated', room: toP2PRoomSummary(room) });
+      const client = new WssRelayClient({
+        clientId: `dv_h_${playerId}_${Math.random().toString(36).slice(2, 6)}`,
+        onOpen: () => {
+          client.subscribe(getRelayHostTopic(code));
+          const room: RelayRoomState = {
+            code,
+            gameType,
+            maxPlayers: maxP,
+            hostId: playerId,
+            hostName,
+            members: [
+              {
+                id: playerId,
+                name: hostName,
+                color: colors[0],
+                connected: true,
+              },
+            ],
+            status: 'waiting',
+            state: null,
+            createdAt: Date.now(),
+          };
+          hostRoomRef.current = room;
+          setActiveRoom(toRelayRoomSummary(room));
+          setMySeatIndex(0);
+          setConnected(true);
+          setErrorMessage(null);
+        },
+        onMessage: (_topic, payload) => {
+          try {
+            const msg = JSON.parse(payload) as ClientMessage;
+            const fromId = 'playerId' in msg ? msg.playerId : null;
+            handleRelayHostMessage(msg, fromId);
+          } catch {
+            // ignore malformed JSON
           }
-        });
+        },
+        onError: () => {
+          setErrorMessage('اتصال به سرور رله آنلاین برقرار نشد. اینترنت را بررسی و دوباره تلاش کنید.');
+        },
+        onClose: () => {
+          setErrorMessage('ارتباط با رله آنلاین قطع شد.');
+        },
       });
-
-      peer.on('error', () => {
-        setErrorMessage('خطا در اتصال به شبکه P2P. اینترنت را بررسی کرده و دوباره تلاش کنید.');
-      });
+      relayRef.current = client;
     },
-    [broadcastP2PRoom, cleanupP2P, enableP2PMode, handleP2PHostMessage, playerId, sendMessage]
+    [cleanupRelay, enableRelayMode, handleRelayHostMessage, playerId, sendMessage]
   );
 
   const joinRoom = useCallback(
@@ -570,79 +569,89 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         return;
       }
 
-      // Serverless WebRTC P2P guest join (works directly on GitHub Pages!)
-      enableP2PMode();
-      cleanupP2P();
+      // Serverless WSS Relay Guest (works on GitHub Pages, mobile data, VPNs & strict NATs!)
+      enableRelayMode();
+      cleanupRelay();
       setErrorMessage('در حال اتصال به اتاق...');
+      guestCodeRef.current = code;
+      joinedRef.current = false;
 
-      const peer = new Peer({
-        config: { iceServers: ICE_SERVERS },
-      });
-      peerRef.current = peer;
-
-      const joinTimeout = window.setTimeout(() => {
-        if (!guestConnRef.current?.open) {
-          setErrorMessage('اتاق با این کد پیدا نشد یا میزبان آنلاین نیست.');
-          cleanupP2P();
-        }
-      }, 9000);
-
-      peer.on('open', () => {
-        const conn = peer.connect(`${PEER_PREFIX}${code}`, { reliable: true });
-        guestConnRef.current = conn;
-
-        conn.on('open', () => {
-          window.clearTimeout(joinTimeout);
-          setConnected(true);
-          setErrorMessage(null);
-          conn.send({
+      const sendJoinPacket = (c: WssRelayClient) => {
+        c.publish(
+          getRelayHostTopic(code),
+          JSON.stringify({
             type: 'join_room',
             code,
             playerName: playerName.trim() || 'بازیکن',
             playerId,
-          } satisfies ClientMessage);
-        });
+          } satisfies ClientMessage)
+        );
+      };
 
-        conn.on('data', (raw) => {
-          const msg = raw as ServerMessage;
-          if (msg.type === 'room_joined') {
-            setActiveRoom(msg.room);
-            setMySeatIndex(msg.seatIndex);
-            setErrorMessage(null);
-          } else if (msg.type === 'room_updated') {
-            setActiveRoom(msg.room);
-          } else if (msg.type === 'game_state') {
-            callbackRef.current(msg.state, msg.roomCode);
-          } else if (msg.type === 'error') {
-            setErrorMessage(msg.message);
+      const client = new WssRelayClient({
+        clientId: `dv_g_${playerId}_${Math.random().toString(36).slice(2, 6)}`,
+        onOpen: () => {
+          client.subscribe(getRelayClientTopic(code, playerId));
+          // Slight delay after SUBSCRIBE so broker registers subscription before host replies
+          joinRetryTimerRef.current = setTimeout(() => {
+            if (relayRef.current !== client || joinedRef.current) return;
+            sendJoinPacket(client);
+            joinRetryTimerRef.current = setTimeout(() => {
+              if (relayRef.current !== client || joinedRef.current) return;
+              sendJoinPacket(client);
+              joinRetryTimerRef.current = setTimeout(() => {
+                if (relayRef.current !== client || joinedRef.current) return;
+                setErrorMessage('اتاق با این کد پیدا نشد یا میزبان آفلاین است.');
+                cleanupRelay();
+              }, 4500);
+            }, 2500);
+          }, 250);
+        },
+        onMessage: (_topic, payload) => {
+          try {
+            const msg = JSON.parse(payload) as ServerMessage;
+            if (msg.type === 'room_joined') {
+              joinedRef.current = true;
+              clearJoinTimers();
+              setActiveRoom(msg.room);
+              setMySeatIndex(msg.seatIndex);
+              setConnected(true);
+              setErrorMessage(null);
+            } else if (msg.type === 'room_updated') {
+              setActiveRoom(msg.room);
+            } else if (msg.type === 'game_state') {
+              callbackRef.current(msg.state, msg.roomCode);
+            } else if (msg.type === 'error') {
+              clearJoinTimers();
+              setErrorMessage(msg.message);
+            }
+          } catch {
+            // ignore malformed JSON
           }
-        });
-
-        conn.on('close', () => {
-          window.clearTimeout(joinTimeout);
-          setErrorMessage('ارتباط با میزبان اتاق قطع شد.');
-        });
-
-        conn.on('error', () => {
-          window.clearTimeout(joinTimeout);
-          setErrorMessage('اتصال مستقیم به اتاق برقرار نشد.');
-        });
+        },
+        onError: () => {
+          clearJoinTimers();
+          setErrorMessage('اتصال به سرور رله آنلاین برقرار نشد. اینترنت را بررسی کنید.');
+        },
+        onClose: () => {
+          clearJoinTimers();
+          setErrorMessage('ارتباط با اتاق قطع شد.');
+        },
       });
-
-      peer.on('error', () => {
-        window.clearTimeout(joinTimeout);
-        setErrorMessage('اتاق با این کد پیدا نشد یا میزبان آفلاین است.');
-      });
+      relayRef.current = client;
     },
-    [cleanupP2P, enableP2PMode, playerId, sendMessage]
+    [cleanupRelay, clearJoinTimers, enableRelayMode, playerId, sendMessage]
   );
 
   const leaveRoom = useCallback(() => {
-    if (transportRef.current === 'p2p') {
-      if (activeRoom && guestConnRef.current?.open) {
-        guestConnRef.current.send({ type: 'leave_room', code: activeRoom.code, playerId } satisfies ClientMessage);
+    if (transportRef.current === 'relay') {
+      if (activeRoom && guestCodeRef.current && relayRef.current?.isOpen) {
+        relayRef.current.publish(
+          getRelayHostTopic(guestCodeRef.current),
+          JSON.stringify({ type: 'leave_room', code: activeRoom.code, playerId } satisfies ClientMessage)
+        );
       }
-      cleanupP2P();
+      cleanupRelay();
       setActiveRoom(null);
       setMySeatIndex(null);
       return;
@@ -652,7 +661,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
     }
     setActiveRoom(null);
     setMySeatIndex(null);
-  }, [activeRoom, cleanupP2P, sendMessage, playerId]);
+  }, [activeRoom, cleanupRelay, sendMessage, playerId]);
 
   const startRoom = useCallback(
     (fillWithAI: boolean) => {
