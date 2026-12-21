@@ -175,7 +175,15 @@ export default function App() {
     return null;
   });
 
-  const [lobbyOpen, setLobbyOpen] = useState(false);
+  const [initialJoinCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const code = new URLSearchParams(window.location.search).get('join');
+    return code ? code.trim().toUpperCase().slice(0, 6) : null;
+  });
+  const [lobbyOpen, setLobbyOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(new URLSearchParams(window.location.search).get('join'));
+  });
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideGame, setGuideGame] = useState<GameType>(() => parseGameParam());
   const [hubOpen, setHubOpen] = useState(false);
@@ -1081,11 +1089,14 @@ export default function App() {
       <MultiplayerLobbyModal
         isOpen={lobbyOpen}
         connected={mp.connected}
+        transport={mp.transport}
         rooms={mp.rooms}
         activeRoom={mp.activeRoom}
         myPlayerId={mp.playerId}
         errorMessage={mp.errorMessage}
         defaultGame={selectedGame}
+        defaultPlayerName={account.profile.displayName}
+        initialJoinCode={initialJoinCode}
         onClose={() => setLobbyOpen(false)}
         onRefresh={mp.refreshRooms}
         onCreateRoom={mp.createRoom}

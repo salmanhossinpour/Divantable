@@ -5,11 +5,14 @@ import type { GameType, RoomSummary } from '../game/types.ts';
 interface MultiplayerLobbyModalProps {
   isOpen: boolean;
   connected: boolean;
+  transport?: 'ws' | 'p2p' | null;
   rooms: RoomSummary[];
   activeRoom: RoomSummary | null;
   myPlayerId: string;
   errorMessage: string | null;
   defaultGame: GameType;
+  defaultPlayerName?: string;
+  initialJoinCode?: string | null;
   onClose: () => void;
   onRefresh: () => void;
   onCreateRoom: (gameType: GameType, maxPlayers: number, playerName: string) => void;
@@ -48,11 +51,14 @@ const TWO_PLAYER_ONLY = (g: GameType) =>
 export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
   isOpen,
   connected,
+  transport = null,
   rooms,
   activeRoom,
   myPlayerId,
   errorMessage,
   defaultGame,
+  defaultPlayerName,
+  initialJoinCode,
   onClose,
   onRefresh,
   onCreateRoom,
@@ -60,17 +66,30 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
   onLeaveRoom,
   onStartRoom,
 }) => {
-  const [playerName, setPlayerName] = useState('بازیکن');
+  const [playerName, setPlayerName] = useState(defaultPlayerName || 'بازیکن');
   const [gameType, setGameType] = useState<GameType>(defaultGame);
   const [maxPlayers, setMaxPlayers] = useState(TWO_PLAYER_ONLY(defaultGame) ? 2 : 4);
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCode, setJoinCode] = useState(initialJoinCode || '');
   const [fillWithAI, setFillWithAI] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     setGameType(defaultGame);
     if (TWO_PLAYER_ONLY(defaultGame)) setMaxPlayers(2);
   }, [defaultGame]);
+
+  useEffect(() => {
+    if (defaultPlayerName && defaultPlayerName.trim().length > 0) {
+      setPlayerName(defaultPlayerName);
+    }
+  }, [defaultPlayerName]);
+
+  useEffect(() => {
+    if (initialJoinCode) {
+      setJoinCode(initialJoinCode.toUpperCase());
+    }
+  }, [initialJoinCode]);
 
   useEffect(() => {
     if (isOpen) {
@@ -89,10 +108,25 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleCopyInviteLink = () => {
+    if (!activeRoom || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('join', activeRoom.code);
+    navigator.clipboard?.writeText(url.toString()).catch(() => {});
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
+  };
+
+  const statusText = !connected
+    ? 'در حال اتصال...'
+    : transport === 'p2p'
+    ? 'آنلاین مستقیم (P2P آماده ساخت و ورود با کد)'
+    : 'متصل به سرور آنلاین';
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-[#1a1411] border border-[#d4a84f]/40 shadow-2xl p-5 flex flex-col gap-4">
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-3 sm:p-4">
+      <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl bg-[#1a1411] border border-[#d4a84f]/40 shadow-2xl p-4 sm:p-5 flex flex-col gap-3">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
           <div className="flex items-center gap-2.5">
             <Globe className="w-5 h-5 text-[#d4a84f]" />
             <h2 className="text-lg font-black text-[#f8f1e4]">لابی بازی آنلاین چندنفره</h2>
@@ -101,18 +135,25 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
             type="button"
             aria-label="بستن لابی"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-[#271e19] hover:bg-[#352922] text-[#e8dccb] flex items-center justify-center"
+            className="min-w-[40px] min-h-[40px] rounded-xl bg-[#271e19] hover:bg-[#352922] text-[#e8dccb] flex items-center justify-center"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="flex items-center justify-between text-xs text-[#cbbca8]">
-          <span>وضعیت سرور: {connected ? 'متصل به سرور آنلاین' : 'در حال اتصال...'}</span>
+          <span className="flex items-center gap-1.5">
+            <span
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                connected ? 'bg-[#5ce19c]' : 'bg-[#d4a84f] animate-pulse'
+              }`}
+            />
+            <span>{statusText}</span>
+          </span>
           <button
             type="button"
             onClick={onRefresh}
-            className="min-h-[36px] px-2.5 rounded-lg bg-[#271e19] hover:bg-[#332720] text-[#e6d7c3] flex items-center gap-1.5"
+            className="min-h-[34px] px-2.5 rounded-lg bg-[#271e19] hover:bg-[#332720] text-[#e6d7c3] flex items-center gap-1.5"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>به‌روزرسانی</span>
@@ -120,28 +161,38 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
         </div>
 
         {errorMessage && (
-          <div className="rounded-xl bg-[#4c1e1a] border border-[#c94a3c] px-3.5 py-2.5 text-xs font-semibold text-[#ffd7d2]">
+          <div className="rounded-xl bg-[#4c1e1a] border border-[#c94a3c] px-3.5 py-2 text-xs font-semibold text-[#ffd7d2]">
             {errorMessage}
           </div>
         )}
 
         {activeRoom ? (
-          <div className="flex flex-col gap-4">
-            <div className="rounded-xl bg-[#241c17] border border-[#d4a84f]/35 p-4 flex items-center justify-between">
+          <div className="flex flex-col gap-3.5">
+            <div className="rounded-xl bg-[#241c17] border border-[#d4a84f]/35 p-3.5 flex items-center justify-between gap-2 flex-wrap">
               <div>
                 <div className="text-xs text-[#bfa98e]">{GAME_LABELS[activeRoom.gameType]}</div>
                 <div className="text-xl font-black font-mono-num tracking-widest text-[#f6d07a] mt-0.5">
                   {activeRoom.code}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleCopyCode}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[#32261e] hover:bg-[#413227] text-[#f5efe6] text-xs font-bold flex items-center gap-2"
-              >
-                {copied ? <Check className="w-4 h-4 text-[#63e28a]" /> : <Copy className="w-4 h-4" />}
-                <span>{copied ? 'کپی شد' : 'کپی کد اتاق'}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#32261e] hover:bg-[#413227] text-[#f5efe6] text-xs font-bold flex items-center gap-1.5"
+                >
+                  {copied ? <Check className="w-4 h-4 text-[#63e28a]" /> : <Copy className="w-4 h-4" />}
+                  <span>{copied ? 'کپی شد' : 'کپی کد'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyInviteLink}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#264b3b] hover:bg-[#2f5e4a] text-[#e7fff2] text-xs font-bold flex items-center gap-1.5"
+                >
+                  {copiedLink ? <Check className="w-4 h-4 text-[#63e28a]" /> : <Globe className="w-4 h-4" />}
+                  <span>{copiedLink ? 'لینک کپی شد' : 'کپی لینک دعوت'}</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-col gap-2">
@@ -216,8 +267,8 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
             )}
           </div>
         ) : (
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
               <label htmlFor="online-player-name" className="text-xs font-bold text-[#d4a84f]">
                 نام شما در بازی
               </label>
@@ -227,18 +278,18 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                 value={playerName}
                 onChange={(e) => setPlayerName(e.target.value)}
                 maxLength={20}
-                className="min-h-[44px] rounded-xl bg-[#241c17] border border-white/15 px-3.5 text-sm text-[#f8f1e4] focus:outline-none focus:border-[#d4a84f]"
+                className="min-h-[40px] rounded-xl bg-[#241c17] border border-white/15 px-3 text-sm text-[#f8f1e4] focus:outline-none focus:border-[#d4a84f]"
                 placeholder="نام خود را وارد کنید"
               />
             </div>
 
             {/* Create Room */}
-            <div className="rounded-xl bg-[#211a15] border border-white/10 p-3.5 flex flex-col gap-3">
+            <div className="rounded-xl bg-[#211a15] border border-white/10 p-3 flex flex-col gap-2.5">
               <div className="text-xs font-bold text-[#f3e3c3] flex items-center gap-1.5">
                 <Plus className="w-4 h-4 text-[#d4a84f]" />
                 <span>ساخت اتاق جدید</span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 {(['ludo', 'snakes', 'backgammon', 'chess', 'othello', 'connect4', 'checkers', 'morris', 'mancala', 'mastermind', 'dots', 'gomoku'] as GameType[]).map((gt) => (
                   <button
                     key={gt}
@@ -247,7 +298,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                       setGameType(gt);
                       if (TWO_PLAYER_ONLY(gt)) setMaxPlayers(2);
                     }}
-                    className={`min-h-[38px] px-2 rounded-lg text-xs font-bold border transition-colors ${
+                    className={`min-h-[34px] px-2 rounded-lg text-xs font-bold border transition-colors ${
                       gameType === gt
                         ? 'bg-[#d4a84f] text-[#181310] border-[#d4a84f]'
                         : 'bg-[#2a211b] text-[#d9cebf] border-white/10'
@@ -289,7 +340,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                         key={n}
                         type="button"
                         onClick={() => setMaxPlayers(n)}
-                        className={`min-w-[38px] min-h-[36px] rounded-lg font-bold tabular-nums ${
+                        className={`min-w-[36px] min-h-[32px] rounded-lg font-bold tabular-nums ${
                           maxPlayers === n ? 'bg-[#d4a84f] text-[#181310]' : 'bg-[#2a211b] text-[#e6d7c3]'
                         }`}
                       >
@@ -303,14 +354,14 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
               <button
                 type="button"
                 onClick={() => onCreateRoom(gameType, TWO_PLAYER_ONLY(gameType) ? 2 : maxPlayers, playerName)}
-                className="min-h-[46px] w-full rounded-xl bg-[#d4a84f] hover:bg-[#e1b862] text-[#181310] font-black text-sm"
+                className="min-h-[42px] w-full rounded-xl bg-[#d4a84f] hover:bg-[#e1b862] text-[#181310] font-black text-sm"
               >
                 ساخت اتاق و دریافت کد
               </button>
             </div>
 
             {/* Join by Code */}
-            <div className="rounded-xl bg-[#211a15] border border-white/10 p-3.5 flex flex-col gap-2.5">
+            <div className="rounded-xl bg-[#211a15] border border-white/10 p-3 flex flex-col gap-2">
               <label htmlFor="join-room-code" className="text-xs font-bold text-[#f3e3c3]">
                 ورود با کد اتاق
               </label>
@@ -322,7 +373,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   maxLength={6}
                   placeholder="مثلاً K7M2P"
-                  className="flex-1 min-h-[44px] rounded-xl bg-[#181310] border border-white/15 px-3 text-sm font-mono-num uppercase tracking-widest text-[#f8f1e4] focus:outline-none focus:border-[#d4a84f]"
+                  className="flex-1 min-h-[42px] rounded-xl bg-[#181310] border border-white/15 px-3 text-sm font-mono-num uppercase tracking-widest text-[#f8f1e4] focus:outline-none focus:border-[#d4a84f]"
                 />
                 <button
                   type="button"
@@ -331,24 +382,29 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                       onJoinRoom(joinCode.trim(), playerName);
                     }
                   }}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#2d7a4f] hover:bg-[#35915e] text-white font-bold text-sm"
+                  className="min-h-[42px] px-4 rounded-xl bg-[#2d7a4f] hover:bg-[#35915e] text-white font-bold text-sm"
                 >
                   ورود
                 </button>
               </div>
             </div>
 
-            {/* Public Rooms */}
-            <div className="flex flex-col gap-2">
-              <div className="text-xs font-bold text-[#d4a84f] flex items-center gap-1.5">
-                <Users className="w-4 h-4" />
-                <span>اتاق‌های آماده پیوستن</span>
+            {/* Public Rooms / P2P Tip */}
+            {transport === 'p2p' ? (
+              <div className="rounded-xl bg-[#1d2b24] border border-[#45a874]/30 px-3 py-2 text-[11px] text-[#c8f0da] text-center">
+                روی این میزبان، بازی آنلاین مستقیم (WebRTC) بدون نیاز به سرور فعال است. اتاق بسازید و کد یا لینک دعوت را برای دوستتان بفرستید.
               </div>
-              {rooms.length === 0 ? (
-                <div className="rounded-xl bg-[#211a15] border border-white/5 p-3 text-xs text-[#9c8c79] text-center">
-                  در حال حاضر اتاق منتظری وجود ندارد. می‌توانید یک اتاق جدید بسازید.
+            ) : (
+              <div className="flex flex-col gap-2">
+                <div className="text-xs font-bold text-[#d4a84f] flex items-center gap-1.5">
+                  <Users className="w-4 h-4" />
+                  <span>اتاق‌های آماده پیوستن</span>
                 </div>
-              ) : (
+                {rooms.length === 0 ? (
+                  <div className="rounded-xl bg-[#211a15] border border-white/5 p-2.5 text-xs text-[#9c8c79] text-center">
+                    در حال حاضر اتاق منتظری وجود ندارد. می‌توانید یک اتاق جدید بسازید.
+                  </div>
+                ) : (
                 <div className="flex flex-col gap-2">
                   {rooms.map((r) => (
                     <div
@@ -375,6 +431,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                 </div>
               )}
             </div>
+            )}
           </div>
         )}
       </div>
