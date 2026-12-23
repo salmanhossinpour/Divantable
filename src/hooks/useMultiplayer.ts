@@ -514,7 +514,11 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
 
       const client = new WssRelayClient({
         clientId: `dv_h_${playerId}_${Math.random().toString(36).slice(2, 6)}`,
+        roomCode: code,
+        preferredMode: 'itty',
+        allowModeFallback: true,
         onOpen: () => {
+          if (relayRef.current !== client) return;
           client.subscribe(getRelayHostTopic(code));
           const room: RelayRoomState = {
             code,
@@ -541,6 +545,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
           setErrorMessage(null);
         },
         onMessage: (_topic, payload) => {
+          if (relayRef.current !== client) return;
           try {
             const msg = JSON.parse(payload) as ClientMessage;
             const fromId = 'playerId' in msg ? msg.playerId : null;
@@ -550,9 +555,11 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
           }
         },
         onError: () => {
+          if (relayRef.current !== client) return;
           setErrorMessage('اتصال به سرور رله آنلاین برقرار نشد. اینترنت را بررسی و دوباره تلاش کنید.');
         },
         onClose: () => {
+          if (relayRef.current !== client) return;
           setErrorMessage('ارتباط با رله آنلاین قطع شد.');
         },
       });
@@ -569,7 +576,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         return;
       }
 
-      // Serverless WSS Relay Guest (works on GitHub Pages, mobile data, VPNs & strict NATs!)
+      // Serverless WSS Relay Guest (primary: pure port 443 itty.ws, automatic fallback: MQTT-over-WSS)
       enableRelayMode();
       cleanupRelay();
       setErrorMessage('در حال اتصال به اتاق...');
@@ -588,57 +595,86 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
         );
       };
 
-      const client = new WssRelayClient({
-        clientId: `dv_g_${playerId}_${Math.random().toString(36).slice(2, 6)}`,
-        onOpen: () => {
-          client.subscribe(getRelayClientTopic(code, playerId));
-          // Slight delay after SUBSCRIBE so broker registers subscription before host replies
-          joinRetryTimerRef.current = setTimeout(() => {
+      const startJoinAttempt = (mode: 'itty' | 'mqtt') => {
+        if (joinedRef.current) return;
+        clearJoinTimers();
+        if (relayRef.current) {
+          const prev = relayRef.current;
+          relayRef.current = null;
+          prev.close();
+        }
+
+        const client = new WssRelayClient({
+          clientId: `dv_g_${playerId}_${Math.random().toString(36).slice(2, 6)}`,
+          roomCode: code,
+          preferredMode: mode,
+          allowModeFallback: mode === 'mqtt',
+          onOpen: (openedMode) => {
             if (relayRef.current !== client || joinedRef.current) return;
-            sendJoinPacket(client);
+            client.subscribe(getRelayClientTopic(code, playerId));
+            // For MQTT, give the broker a brief moment to register SUBSCRIBE before host replies
+            const initialDelay = openedMode === 'mqtt' ? 250 : 60;
             joinRetryTimerRef.current = setTimeout(() => {
               if (relayRef.current !== client || joinedRef.current) return;
               sendJoinPacket(client);
               joinRetryTimerRef.current = setTimeout(() => {
                 if (relayRef.current !== client || joinedRef.current) return;
-                setErrorMessage('اتاق با این کد پیدا نشد یا میزبان آفلاین است.');
-                cleanupRelay();
-              }, 4500);
-            }, 2500);
-          }, 250);
-        },
-        onMessage: (_topic, payload) => {
-          try {
-            const msg = JSON.parse(payload) as ServerMessage;
-            if (msg.type === 'room_joined') {
-              joinedRef.current = true;
-              clearJoinTimers();
-              setActiveRoom(msg.room);
-              setMySeatIndex(msg.seatIndex);
-              setConnected(true);
-              setErrorMessage(null);
-            } else if (msg.type === 'room_updated') {
-              setActiveRoom(msg.room);
-            } else if (msg.type === 'game_state') {
-              callbackRef.current(msg.state, msg.roomCode);
-            } else if (msg.type === 'error') {
-              clearJoinTimers();
-              setErrorMessage(msg.message);
+                sendJoinPacket(client);
+                joinRetryTimerRef.current = setTimeout(() => {
+                  if (relayRef.current !== client || joinedRef.current) return;
+                  if (mode === 'itty') {
+                    // Host may have fallen back to MQTT brokers — try MQTT automatically
+                    startJoinAttempt('mqtt');
+                  } else {
+                    setErrorMessage('اتاق با این کد پیدا نشد یا میزبان آفلاین است.');
+                    cleanupRelay();
+                  }
+                }, mode === 'itty' ? 2400 : 4000);
+              }, mode === 'itty' ? 1200 : 2200);
+            }, initialDelay);
+          },
+          onMessage: (_topic, payload) => {
+            if (relayRef.current !== client) return;
+            try {
+              const msg = JSON.parse(payload) as ServerMessage;
+              if (msg.type === 'room_joined') {
+                joinedRef.current = true;
+                clearJoinTimers();
+                setActiveRoom(msg.room);
+                setMySeatIndex(msg.seatIndex);
+                setConnected(true);
+                setErrorMessage(null);
+              } else if (msg.type === 'room_updated') {
+                setActiveRoom(msg.room);
+              } else if (msg.type === 'game_state') {
+                callbackRef.current(msg.state, msg.roomCode);
+              } else if (msg.type === 'error') {
+                clearJoinTimers();
+                setErrorMessage(msg.message);
+              }
+            } catch {
+              // ignore malformed JSON
             }
-          } catch {
-            // ignore malformed JSON
-          }
-        },
-        onError: () => {
-          clearJoinTimers();
-          setErrorMessage('اتصال به سرور رله آنلاین برقرار نشد. اینترنت را بررسی کنید.');
-        },
-        onClose: () => {
-          clearJoinTimers();
-          setErrorMessage('ارتباط با اتاق قطع شد.');
-        },
-      });
-      relayRef.current = client;
+          },
+          onError: () => {
+            if (relayRef.current !== client || joinedRef.current) return;
+            clearJoinTimers();
+            if (mode === 'itty') {
+              startJoinAttempt('mqtt');
+            } else {
+              setErrorMessage('اتصال به سرور رله آنلاین برقرار نشد. اینترنت را بررسی کنید.');
+            }
+          },
+          onClose: () => {
+            if (relayRef.current !== client || joinedRef.current) return;
+            clearJoinTimers();
+            setErrorMessage('ارتباط با اتاق قطع شد.');
+          },
+        });
+        relayRef.current = client;
+      };
+
+      startJoinAttempt('itty');
     },
     [cleanupRelay, clearJoinTimers, enableRelayMode, playerId, sendMessage]
   );
