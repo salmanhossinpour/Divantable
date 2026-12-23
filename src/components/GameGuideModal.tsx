@@ -185,6 +185,19 @@ const GAME_GUIDES: Record<GameType, GameGuideEntry> = {
     ],
     controls: 'روی هر تقاطع خالی در صفحه سه‌بعدی ۱۱×۱۱ کلیک یا لمس کنید تا مهره شما قرار گیرد.',
   },
+  quoridor: {
+    id: 'quoridor',
+    shortTitle: 'دیوار و دالان',
+    title: 'دیوار و دالان (کریدور سه‌بعدی)',
+    players: '۲ نفره · با ربات / محلی / آنلاین',
+    winCondition: 'اولین بازیکنی که مهره خود را به ردیف لبه مقابل برساند برنده است.',
+    steps: [
+      'در هر نوبت می‌توانید یا مهره خود را ۱ خانه جلو، عقب، چپ یا راست حرکت دهید، یا یک دیوار ۲خانه‌ای در شیارها بگذارید.',
+      'اگر دقیقاً روبه‌روی مهره حریف قرار بگیرید، می‌توانید از روی سرش بپرید (یا اگر پشتش دیوار بود، مورب عبور کنید).',
+      'هر بازیکن ۱۰ دیوار دارد و هیچ دیواری نباید مسیر رسیدن هر یک از دو مهره به ردیف هدف را کاملاً ببندد.',
+    ],
+    controls: 'از نوار پایین حالت «حرکت مهره»، «دیوار افقی» یا «دیوار عمودی» را انتخاب کنید، سپس روی خانه سبز یا نقطه طلایی شیار کلیک کنید.',
+  },
 };
 
 const GUIDE_ORDER: GameType[] = [
@@ -200,6 +213,7 @@ const GUIDE_ORDER: GameType[] = [
   'mastermind',
   'dots',
   'gomoku',
+  'quoridor',
 ];
 
 export const GameGuideModal: React.FC<GameGuideModalProps> = ({
@@ -232,7 +246,7 @@ export const GameGuideModal: React.FC<GameGuideModalProps> = ({
               <h2 className="text-base sm:text-lg font-black text-[#f8f1e4]">
                 آموزش و قوانین بازی‌ها
               </h2>
-              <p className="text-[11px] text-[#b5a48e]">راهنمای کامل تمام ۱۲ بازی سه‌بعدی</p>
+              <p className="text-[11px] text-[#b5a48e]">راهنمای کامل تمام ۱۳ بازی سه‌بعدی</p>
             </div>
           </div>
           <button

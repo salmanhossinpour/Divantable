@@ -1787,3 +1787,131 @@ export function createGomokuStone(
   return group;
 }
 
+export const QUORIDOR_BOARD_SPAN = 11.2;
+
+export function quoridorGrooveToWorld(row: number, col: number): [number, number] {
+  const cell = QUORIDOR_BOARD_SPAN / 9;
+  const x = -QUORIDOR_BOARD_SPAN / 2 + (col + 1) * cell;
+  const z = -QUORIDOR_BOARD_SPAN / 2 + (row + 1) * cell;
+  return [x, z];
+}
+
+export interface QuoridorInteraction {
+  cellHitTargets: THREE.Mesh[];
+  cellRings: THREE.Mesh[][];
+  grooveHitTargets: THREE.Mesh[];
+  grooveDots: THREE.Mesh[][];
+}
+
+export function buildQuoridorInteraction(boardGroup: THREE.Group): QuoridorInteraction {
+  const cellHitTargets: THREE.Mesh[] = [];
+  const cellRings: THREE.Mesh[][] = Array.from({ length: 9 }, () => []);
+  const grooveHitTargets: THREE.Mesh[] = [];
+  const grooveDots: THREE.Mesh[][] = Array.from({ length: 8 }, () => []);
+
+  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+  const cell = QUORIDOR_BOARD_SPAN / 9;
+  const cellHitGeo = new THREE.BoxGeometry(cell * 0.9, 0.35, cell * 0.9);
+  const ringGeo = new THREE.RingGeometry(0.32, 0.44, 24);
+
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const [wx, wz] = gridCellToWorld(r, c, 9);
+      const hit = new THREE.Mesh(cellHitGeo, hitMat);
+      hit.position.set(wx, 0.36, wz);
+      hit.userData = { kind: 'quoridor_cell', row: r, col: c };
+      boardGroup.add(hit);
+      cellHitTargets.push(hit);
+
+      const ring = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0x63e28a,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.9,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(wx, 0.285, wz);
+      ring.visible = false;
+      boardGroup.add(ring);
+      cellRings[r][c] = ring;
+    }
+  }
+
+  const grooveHitGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.36, 12);
+  const dotGeo = new THREE.CircleGeometry(0.14, 14);
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const [wx, wz] = quoridorGrooveToWorld(r, c);
+      const hit = new THREE.Mesh(grooveHitGeo, hitMat);
+      hit.position.set(wx, 0.36, wz);
+      hit.userData = { kind: 'quoridor_groove', row: r, col: c };
+      boardGroup.add(hit);
+      grooveHitTargets.push(hit);
+
+      const dot = new THREE.Mesh(
+        dotGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xf4c556,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.78,
+        })
+      );
+      dot.rotation.x = -Math.PI / 2;
+      dot.position.set(wx, 0.286, wz);
+      dot.visible = false;
+      boardGroup.add(dot);
+      grooveDots[r][c] = dot;
+    }
+  }
+
+  return { cellHitTargets, cellRings, grooveHitTargets, grooveDots };
+}
+
+export function createQuoridorWallMesh(
+  orientation: 'h' | 'v',
+  owner: 0 | 1,
+  brassMat: THREE.MeshStandardMaterial
+): THREE.Group {
+  const group = new THREE.Group();
+  const cell = QUORIDOR_BOARD_SPAN / 9;
+  const wallLen = cell * 1.9;
+  const wallHeight = 0.72;
+  const wallThick = 0.14;
+
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: owner === 0 ? 0xdca74c : 0x4b2f21,
+    roughness: owner === 0 ? 0.32 : 0.4,
+    metalness: owner === 0 ? 0.12 : 0.08,
+  });
+
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(
+      orientation === 'h' ? wallLen : wallThick,
+      wallHeight,
+      orientation === 'h' ? wallThick : wallLen
+    ),
+    woodMat
+  );
+  body.position.y = wallHeight / 2;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  // Brass inlay cap strip along top of wall
+  const cap = new THREE.Mesh(
+    new THREE.BoxGeometry(
+      orientation === 'h' ? wallLen - 0.12 : wallThick - 0.04,
+      0.06,
+      orientation === 'h' ? wallThick - 0.04 : wallLen - 0.12
+    ),
+    brassMat
+  );
+  cap.position.y = wallHeight + 0.025;
+  group.add(cap);
+
+  return group;
+}

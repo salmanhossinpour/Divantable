@@ -34,6 +34,7 @@ const GAME_LABELS: Record<GameType, string> = {
   mastermind: 'فکروبکر سه‌بعدی',
   dots: 'نقطه‌بازی سه‌بعدی',
   gomoku: 'پنج در ردیف سه‌بعدی',
+  quoridor: 'دیوار و دالان سه‌بعدی',
 };
 
 const TWO_PLAYER_ONLY = (g: GameType) =>
@@ -46,7 +47,8 @@ const TWO_PLAYER_ONLY = (g: GameType) =>
   g === 'mancala' ||
   g === 'mastermind' ||
   g === 'dots' ||
-  g === 'gomoku';
+  g === 'gomoku' ||
+  g === 'quoridor';
 
 export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
   isOpen,
@@ -290,7 +292,7 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                 <span>ساخت اتاق جدید</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {(['ludo', 'snakes', 'backgammon', 'chess', 'othello', 'connect4', 'checkers', 'morris', 'mancala', 'mastermind', 'dots', 'gomoku'] as GameType[]).map((gt) => (
+                {(['ludo', 'snakes', 'backgammon', 'chess', 'othello', 'connect4', 'checkers', 'morris', 'mancala', 'mastermind', 'dots', 'gomoku', 'quoridor'] as GameType[]).map((gt) => (
                   <button
                     key={gt}
                     type="button"
@@ -326,6 +328,8 @@ export const MultiplayerLobbyModal: React.FC<MultiplayerLobbyModalProps> = ({
                       ? 'نقطه‌بازی'
                       : gt === 'gomoku'
                       ? 'پنج در ردیف'
+                      : gt === 'quoridor'
+                      ? 'دیوار و دالان'
                       : 'فکروبکر'}
                   </button>
                 ))}

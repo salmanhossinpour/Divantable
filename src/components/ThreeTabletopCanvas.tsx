@@ -14,6 +14,7 @@ import {
   buildMastermindScene,
   buildMorrisInteraction,
   buildParlorEnvironment,
+  buildQuoridorInteraction,
   buildSnakesAndLaddersProps,
   createBackgammonChecker,
   createCheckersPiece,
@@ -23,9 +24,11 @@ import {
   createGomokuStone,
   createMorrisStone,
   createOthelloDisc,
+  createQuoridorWallMesh,
   createTurnedPawn,
   getDiceTargetEuler,
   gridCellToWorld,
+  quoridorGrooveToWorld,
   setActivePieceSkin,
 } from '../three/tabletopBuilder.ts';
 import type {
@@ -37,7 +40,9 @@ import type {
   MancalaSceneMap,
   MastermindSceneMap,
   MorrisInteraction,
+  QuoridorInteraction,
 } from '../three/tabletopBuilder.ts';
+import { canPlaceQuoridorWall } from '../game/quoridorEngine.ts';
 import type { ChessPieceKind, GameType, UnifiedGameState } from '../game/types.ts';
 import type { EquippedCosmetics } from '../game/profileStore.ts';
 import {
@@ -74,6 +79,9 @@ interface ThreeTabletopCanvasProps {
   onSelectMancalaPit: (pitIndex: number) => void;
   onSelectMastermindSlot: (slotIndex: number) => void;
   onSelectDotsEdge: (edgeIndex: number) => void;
+  quoridorActionMode?: 'move' | 'h' | 'v';
+  onSelectQuoridorCell?: (row: number, col: number) => void;
+  onSelectQuoridorGroove?: (row: number, col: number) => void;
 }
 
 // Module-scoped scratch objects to ensure zero GC inside the render loop
@@ -118,6 +126,9 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
   onSelectMancalaPit,
   onSelectMastermindSlot,
   onSelectDotsEdge,
+  quoridorActionMode = 'move',
+  onSelectQuoridorCell,
+  onSelectQuoridorGroove,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
@@ -141,6 +152,9 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     onSelectMancalaPit,
     onSelectMastermindSlot,
     onSelectDotsEdge,
+    quoridorActionMode,
+    onSelectQuoridorCell,
+    onSelectQuoridorGroove,
   });
   propsRef.current = {
     activeGameType,
@@ -162,6 +176,9 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     onSelectMancalaPit,
     onSelectMastermindSlot,
     onSelectDotsEdge,
+    quoridorActionMode,
+    onSelectQuoridorCell,
+    onSelectQuoridorGroove,
   };
 
   // Trigger flags read by the persistent WebGL engine
@@ -180,6 +197,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     selectedMorrisNode,
     draftMastermindGuess,
     selectedMastermindSlot,
+    quoridorActionMode,
   ]);
 
   useEffect(() => {
@@ -304,6 +322,9 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     const gomokuGroup = buildFramedSquareBoard(textures.gomokuBoardMap, textures, brassMat);
     const gomokuInteraction: GomokuInteraction = buildGomokuInteraction(gomokuGroup);
 
+    const quoridorGroup = buildFramedSquareBoard(textures.quoridorBoardMap, textures, brassMat);
+    const quoridorInteraction: QuoridorInteraction = buildQuoridorInteraction(quoridorGroup);
+
     scene.add(ludoGroup);
     scene.add(snakesGroup);
     scene.add(bgMap.boardGroup);
@@ -316,6 +337,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     scene.add(mastermindMap.boardGroup);
     scene.add(dotsMap.boardGroup);
     scene.add(gomokuGroup);
+    scene.add(quoridorGroup);
 
     // Dynamic piece containers
     const ludoPawnsLayer = new THREE.Group();
@@ -334,6 +356,10 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     morrisGroup.add(morrisStonesLayer);
     const gomokuStonesLayer = new THREE.Group();
     gomokuGroup.add(gomokuStonesLayer);
+    const quoridorPiecesLayer = new THREE.Group();
+    quoridorGroup.add(quoridorPiecesLayer);
+    const quoridorWallsLayer = new THREE.Group();
+    quoridorGroup.add(quoridorWallsLayer);
 
     // Two 3D Dice resting cleanly at board side
     const dice1 = createDiceGroup(textures);
@@ -354,6 +380,8 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
     const checkersPieceMeshes = new Map<string, { group: THREE.Group; isKing: boolean; targetPos: THREE.Vector3 }>();
     const morrisStoneMeshes = new Map<string, THREE.Group>();
     const gomokuStoneMeshes = new Map<string, THREE.Group>();
+    const quoridorPawnMeshes: { group: THREE.Group; highlightRing: THREE.Mesh; targetPos: THREE.Vector3 }[] = [];
+    let lastQuoridorWallsSig = '';
     let lastPawnLayoutSignature = '';
     let lastOthelloSig = '';
     let lastConnect4Sig = '';
@@ -402,6 +430,11 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
         if (preset === 'top') return { pos: [0, 16.5 * distMult, 0.4], look: [0.1, 0.2, 0] };
         if (preset === 'side') return { pos: [-9.5 * distMult, 9.0 * distMult, 10.5 * distMult], look: [0.1, 0.2, 0] };
         return { pos: [0.1, 13.2 * distMult, 10.6 * distMult], look: [0.1, 0.2, 0] };
+      }
+      if (game === 'quoridor') {
+        if (preset === 'top') return { pos: [0, 17.6 * distMult, 1.1], look: [0, 0.2, 0.9] };
+        if (preset === 'side') return { pos: [10.4 * distMult, 10.6 * distMult, 11.2 * distMult], look: [0, 0.2, 0.8] };
+        return { pos: [0, 14.8 * distMult, 12.2 * distMult], look: [0, 0.2, 1.15] };
       }
       // Ludo, Snakes, Chess, Othello, Checkers, Morris, Dots, Gomoku
       if (preset === 'top') return { pos: [0, 16.0 * distMult, 0.35], look: [0, 0.2, 0] };
@@ -508,6 +541,10 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
         morrisStoneMeshes.clear();
         gomokuStonesLayer.clear();
         gomokuStoneMeshes.clear();
+        quoridorPiecesLayer.clear();
+        quoridorPawnMeshes.length = 0;
+        quoridorWallsLayer.clear();
+        lastQuoridorWallsSig = '';
       }
 
       ludoGroup.visible = game === 'ludo';
@@ -522,6 +559,7 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
       mastermindMap.boardGroup.visible = game === 'mastermind';
       dotsMap.boardGroup.visible = game === 'dots';
       gomokuGroup.visible = game === 'gomoku';
+      quoridorGroup.visible = game === 'quoridor';
       interactables = [];
 
       // Position dice cleanly beside current board (hidden for diceless strategy games)
@@ -1359,6 +1397,74 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
           interactables = [...gomokuInteraction.hitTargets];
         }
       }
+
+      // 13. QUORIDOR (WALLS & CORRIDORS) SYNC
+      if (state.gameType === 'quoridor') {
+        if (quoridorPawnMeshes.length !== 2) {
+          quoridorPiecesLayer.clear();
+          quoridorPawnMeshes.length = 0;
+          ([0, 1] as const).forEach((seatIdx) => {
+            const p = createTurnedPawn(seatIdx === 0 ? 'ivory' : 'ebony', textures, brassMat, 1.25);
+            const [wx, wz] = gridCellToWorld(state.positions[seatIdx][0], state.positions[seatIdx][1], 9);
+            p.group.position.set(wx, 0.275, wz);
+            quoridorPiecesLayer.add(p.group);
+            quoridorPawnMeshes.push({
+              group: p.group,
+              highlightRing: p.highlightRing,
+              targetPos: new THREE.Vector3(wx, 0.275, wz),
+            });
+          });
+        }
+
+        ([0, 1] as const).forEach((seatIdx) => {
+          const [pr, pc] = state.positions[seatIdx];
+          const [wx, wz] = gridCellToWorld(pr, pc, 9);
+          quoridorPawnMeshes[seatIdx].targetPos.set(wx, 0.275, wz);
+          quoridorPawnMeshes[seatIdx].highlightRing.visible =
+            state.phase === 'move' && state.turnIndex === seatIdx;
+        });
+
+        const wallsSig = state.walls.map((w) => `${w.row},${w.col},${w.orientation},${w.owner}`).join('|');
+        if (wallsSig !== lastQuoridorWallsSig) {
+          lastQuoridorWallsSig = wallsSig;
+          quoridorWallsLayer.clear();
+          for (const w of state.walls) {
+            const mesh = createQuoridorWallMesh(w.orientation, w.owner, brassMat);
+            const [wx, wz] = quoridorGrooveToWorld(w.row, w.col);
+            mesh.position.set(wx, 0.265, wz);
+            quoridorWallsLayer.add(mesh);
+          }
+        }
+
+        for (let r = 0; r < 9; r++) {
+          for (let c = 0; c < 9; c++) {
+            quoridorInteraction.cellRings[r][c].visible = false;
+          }
+        }
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            quoridorInteraction.grooveDots[r][c].visible = false;
+          }
+        }
+
+        const qMode = propsRef.current.quoridorActionMode;
+        const canAct = state.phase === 'move' && !state.players[state.turnIndex].isAI;
+        if (canAct && qMode === 'move') {
+          for (const [lr, lc] of state.legalPawnMoves) {
+            quoridorInteraction.cellRings[lr][lc].visible = true;
+          }
+          interactables = [...quoridorInteraction.cellHitTargets];
+        } else if (canAct && (qMode === 'h' || qMode === 'v')) {
+          for (let r = 0; r < 8; r++) {
+            for (let c = 0; c < 8; c++) {
+              if (canPlaceQuoridorWall(state, r, c, qMode)) {
+                quoridorInteraction.grooveDots[r][c].visible = true;
+              }
+            }
+          }
+          interactables = [...quoridorInteraction.grooveHitTargets];
+        }
+      }
     }
 
     syncSceneToState();
@@ -1417,6 +1523,10 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
         propsRef.current.onSelectMastermindSlot(hitData.col as number);
       } else if (hitData.kind === 'dots_edge') {
         propsRef.current.onSelectDotsEdge(hitData.edgeIndex as number);
+      } else if (hitData.kind === 'quoridor_cell') {
+        propsRef.current.onSelectQuoridorCell?.(hitData.row as number, hitData.col as number);
+      } else if (hitData.kind === 'quoridor_groove') {
+        propsRef.current.onSelectQuoridorGroove?.(hitData.row as number, hitData.col as number);
       }
     };
 
@@ -1590,6 +1700,17 @@ export const ThreeTabletopCanvas: React.FC<ThreeTabletopCanvasProps> = ({
         cur.lerp(entry.targetPos, alpha);
         if (dist > 0.04) {
           cur.y = entry.targetPos.y + Math.min(dist * 0.34, 0.85);
+        } else {
+          cur.y = entry.targetPos.y;
+        }
+      });
+
+      quoridorPawnMeshes.forEach((entry) => {
+        const cur = entry.group.position;
+        const dist = _scratchVec3.subVectors(entry.targetPos, cur).length();
+        cur.lerp(entry.targetPos, alpha);
+        if (dist > 0.04) {
+          cur.y = entry.targetPos.y + Math.min(dist * 0.3, 0.65);
         } else {
           cur.y = entry.targetPos.y;
         }

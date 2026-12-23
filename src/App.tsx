@@ -38,6 +38,12 @@ import {
 } from './game/mastermindEngine.ts';
 import { applyDotsMove, chooseDotsAIMove, createDotsState } from './game/dotsEngine.ts';
 import { applyGomokuMove, chooseGomokuAIMove, createGomokuState } from './game/gomokuEngine.ts';
+import {
+  applyQuoridorMove,
+  applyQuoridorWall,
+  chooseQuoridorAIMove,
+  createQuoridorState,
+} from './game/quoridorEngine.ts';
 import type { GameType, PlayerSeat, PlayMode, UnifiedGameState } from './game/types.ts';
 
 type AppScreen = 'title' | 'playing' | 'paused' | 'gameover';
@@ -57,7 +63,8 @@ function parseGameParam(): GameType {
     g === 'mancala' ||
     g === 'mastermind' ||
     g === 'dots' ||
-    g === 'gomoku'
+    g === 'gomoku' ||
+    g === 'quoridor'
   ) {
     return g;
   }
@@ -87,7 +94,8 @@ function buildLocalSeats(gameType: GameType, mode: PlayMode, count: number, hero
     gameType === 'morris' ||
     gameType === 'mancala' ||
     gameType === 'dots' ||
-    gameType === 'gomoku'
+    gameType === 'gomoku' ||
+    gameType === 'quoridor'
   ) {
     return [
       { seatIndex: 0, id: 'local-0', name: `${heroName} (عاجی)`, color: 'ivory', isAI: false, connected: true },
@@ -152,6 +160,7 @@ function createInitialGameState(
   if (gameType === 'mancala') return createMancalaState(seats);
   if (gameType === 'dots') return createDotsState(seats);
   if (gameType === 'gomoku') return createGomokuState(seats);
+  if (gameType === 'quoridor') return createQuoridorState(seats);
   return createMastermindState(seats);
 }
 
@@ -161,6 +170,7 @@ export default function App() {
 
   const [selectedMode, setSelectedMode] = useState<PlayMode>('ai');
   const [playerCount, setPlayerCount] = useState<number>(2);
+  const [quoridorActionMode, setQuoridorActionMode] = useState<'move' | 'h' | 'v'>('move');
   const [appScreen, setAppScreen] = useState<AppScreen>(() => {
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autostart') === '1') {
       return 'playing';
@@ -533,6 +543,54 @@ export default function App() {
     [gameState, appScreen, selectedGridCell, isOnlineGame, mp]
   );
 
+  const handleSelectQuoridorCell = useCallback(
+    (row: number, col: number) => {
+      if (!gameState || appScreen !== 'playing' || gameState.gameType !== 'quoridor' || gameState.phase !== 'move') return;
+      const turn = gameState.turnIndex;
+      if (isOnlineGame && mp.mySeatIndex !== turn) return;
+      if (gameState.players[turn].isAI) return;
+      if (!gameState.legalPawnMoves.some(([lr, lc]) => lr === row && lc === col)) return;
+
+      if (isOnlineGame) {
+        soundEngine.playPieceHop(1.04);
+        mp.sendQuoridorMove(row, col);
+        return;
+      }
+      const next = applyQuoridorMove(gameState, row, col);
+      if (next === gameState) return;
+      soundEngine.playPieceHop(1.04);
+      setGameState(next);
+      if (next.phase === 'finished') {
+        soundEngine.playVictory();
+        setTimeout(() => setAppScreen('gameover'), 450);
+      }
+    },
+    [gameState, appScreen, isOnlineGame, mp]
+  );
+
+  const handleSelectQuoridorGroove = useCallback(
+    (row: number, col: number) => {
+      if (!gameState || appScreen !== 'playing' || gameState.gameType !== 'quoridor' || gameState.phase !== 'move') return;
+      if (quoridorActionMode === 'move') return;
+      const turn = gameState.turnIndex;
+      if (isOnlineGame && mp.mySeatIndex !== turn) return;
+      if (gameState.players[turn].isAI) return;
+
+      if (isOnlineGame) {
+        soundEngine.playCapture();
+        mp.sendQuoridorWall(row, col, quoridorActionMode);
+        setQuoridorActionMode('move');
+        return;
+      }
+      const next = applyQuoridorWall(gameState, row, col, quoridorActionMode);
+      if (next === gameState) return;
+      soundEngine.playCapture();
+      setGameState(next);
+      setQuoridorActionMode('move');
+    },
+    [gameState, appScreen, quoridorActionMode, isOnlineGame, mp]
+  );
+
   const handleSelectDotsEdge = useCallback(
     (edgeIndex: number) => {
       if (!gameState || appScreen !== 'playing' || gameState.gameType !== 'dots' || gameState.phase !== 'move') return;
@@ -887,6 +945,21 @@ export default function App() {
             setTimeout(() => setAppScreen('gameover'), 450);
           }
         }
+      } else if (gameState.gameType === 'quoridor') {
+        const act = chooseQuoridorAIMove(gameState);
+        if (act) {
+          const next =
+            act.kind === 'move'
+              ? applyQuoridorMove(gameState, act.row, act.col)
+              : applyQuoridorWall(gameState, act.row, act.col, act.orientation);
+          if (act.kind === 'wall') soundEngine.playCapture();
+          else soundEngine.playPieceHop(1.04);
+          setGameState(next);
+          if (next.phase === 'finished') {
+            soundEngine.playVictory();
+            setTimeout(() => setAppScreen('gameover'), 450);
+          }
+        }
       }
     }, 700);
 
@@ -999,6 +1072,9 @@ export default function App() {
         onSelectMancalaPit={handleSelectMancalaPit}
         onSelectMastermindSlot={handleSelectMastermindSlot}
         onSelectDotsEdge={handleSelectDotsEdge}
+        quoridorActionMode={quoridorActionMode}
+        onSelectQuoridorCell={handleSelectQuoridorCell}
+        onSelectQuoridorGroove={handleSelectQuoridorGroove}
       />
 
       {/* Title Screen */}
@@ -1043,6 +1119,8 @@ export default function App() {
           onClearGridSelection={() => setSelectedGridCell(null)}
           onClearMorrisSelection={() => setSelectedMorrisNode(null)}
           onSelectConnect4Col={handleSelectConnect4Col}
+          quoridorActionMode={quoridorActionMode}
+          onChangeQuoridorMode={setQuoridorActionMode}
           onSelectMancalaPit={handleSelectMancalaPit}
           onSelectMastermindSlot={handleSelectMastermindSlot}
           onPickMastermindColor={handlePickMastermindColor}

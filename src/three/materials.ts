@@ -11,6 +11,7 @@ export interface ProceduralTextureSet {
   morrisBoardMap: THREE.CanvasTexture;
   dotsBoardMap: THREE.CanvasTexture;
   gomokuBoardMap: THREE.CanvasTexture;
+  quoridorBoardMap: THREE.CanvasTexture;
   diceFaceMaterials: THREE.MeshStandardMaterial[];
   dispose: () => void;
 }
@@ -652,6 +653,55 @@ function createGomokuBoardTexture(maxAnisotropy: number): THREE.CanvasTexture {
   return tex;
 }
 
+function createQuoridorBoardTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark walnut base (shows through grooves)
+  ctx.fillStyle = '#2d1c12';
+  ctx.fillRect(0, 0, size, size);
+
+  const n = 9;
+  const cell = size / n;
+  const groove = 10;
+
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const x = c * cell + groove / 2;
+      const y = r * cell + groove / 2;
+      const w = cell - groove;
+      const h = cell - groove;
+
+      // Subtle checkerboard warmth + goal row inlays
+      const isAlt = (r + c) % 2 === 0;
+      let fill = isAlt ? '#d7be95' : '#c9ae82';
+      if (r === 0) fill = isAlt ? '#f4ebd8' : '#eadec6'; // Ivory goal edge
+      else if (r === n - 1) fill = isAlt ? '#6b5340' : '#5e4836'; // Ebony goal edge
+
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, y, w, h);
+
+      // Subtle inner bevel highlight
+      ctx.strokeStyle = 'rgba(255, 248, 232, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 2, y + 2, w - 4, h - 4);
+    }
+  }
+
+  // Thin brass goal lines along top & bottom edges
+  ctx.fillStyle = '#d4a84f';
+  ctx.fillRect(0, 0, size, 8);
+  ctx.fillRect(0, size - 8, size, 8);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTextureSet {
   const { walnutMap, walnutBump } = createWoodTextures(maxAnisotropy);
   const contactShadowMap = createContactShadowTexture();
@@ -662,6 +712,7 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   const morrisBoardMap = createMorrisBoardTexture(maxAnisotropy);
   const dotsBoardMap = createDotsBoardTexture(maxAnisotropy);
   const gomokuBoardMap = createGomokuBoardTexture(maxAnisotropy);
+  const quoridorBoardMap = createQuoridorBoardTexture(maxAnisotropy);
 
   // BoxGeometry face order: [+X, -X, +Y, -Y, +Z, -Z]
   // Mapped to: +X=3, -X=4, +Y=1, -Y=6, +Z=2, -Z=5
@@ -685,6 +736,7 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     morrisBoardMap,
     dotsBoardMap,
     gomokuBoardMap,
+    quoridorBoardMap,
     diceFaceMaterials,
     dispose() {
       walnutMap.dispose();
@@ -697,6 +749,7 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
       morrisBoardMap.dispose();
       dotsBoardMap.dispose();
       gomokuBoardMap.dispose();
+      quoridorBoardMap.dispose();
       diceFaceMaterials.forEach((m) => {
         m.map?.dispose();
         m.dispose();

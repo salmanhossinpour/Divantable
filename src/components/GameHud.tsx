@@ -33,6 +33,8 @@ interface GameHudProps {
   onToggleMute: () => void;
   onOpenGuide: () => void;
   onOpenPause: () => void;
+  quoridorActionMode?: 'move' | 'h' | 'v';
+  onChangeQuoridorMode?: (mode: 'move' | 'h' | 'v') => void;
 }
 
 const COLOR_HEX_CSS: Record<PlayerColor, string> = {
@@ -71,6 +73,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleMute,
   onOpenGuide,
   onOpenPause,
+  quoridorActionMode = 'move',
+  onChangeQuoridorMode,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
 
@@ -610,6 +614,51 @@ export const GameHud: React.FC<GameHudProps> = ({
                       ? 'روی یکی از تقاطع‌های خالی صفحه ۱۱×۱۱ کلیک یا لمس کنید'
                       : 'در انتظار گذاشتن مهره توسط حریف...'}
                   </span>
+                </div>
+              )}
+
+              {gameState.gameType === 'quoridor' && (
+                <div className="flex items-center justify-between w-full gap-2.5 flex-wrap">
+                  <div className="flex items-center gap-1.5 text-xs font-mono-num">
+                    <span className="px-2 py-1.5 rounded-lg bg-[#251d17] border border-white/10 text-[#f1e5cf] font-bold">
+                      دیوار عاجی: {gameState.wallsLeft[0]}
+                    </span>
+                    <span className="px-2 py-1.5 rounded-lg bg-[#251d17] border border-white/10 text-[#d4a84f] font-bold">
+                      دیوار آبنوس: {gameState.wallsLeft[1]}
+                    </span>
+                  </div>
+
+                  {isMyTurn && onChangeQuoridorMode ? (
+                    <div className="flex items-center gap-1.5">
+                      {([
+                        { id: 'move', label: 'حرکت مهره' },
+                        { id: 'h', label: 'دیوار افقی' },
+                        { id: 'v', label: 'دیوار عمودی' },
+                      ] as const).map((opt) => {
+                        const disabled = opt.id !== 'move' && gameState.wallsLeft[gameState.turnIndex] <= 0;
+                        const active = quoridorActionMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onChangeQuoridorMode(opt.id)}
+                            className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold border transition-colors ${
+                              disabled
+                                ? 'bg-[#211a15] border-white/5 text-[#6b5d4e] cursor-not-allowed'
+                                : active
+                                ? 'bg-[#d4a84f] border-[#d4a84f] text-[#181310]'
+                                : 'bg-[#2a211b] border-white/15 text-[#e6d7c3] hover:border-[#d4a84f]/50'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-[#cbbca8]">در انتظار حرکت حریف...</span>
+                  )}
                 </div>
               )}
             </div>

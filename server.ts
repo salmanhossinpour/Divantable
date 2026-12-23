@@ -68,6 +68,12 @@ import {
   chooseGomokuAIMove,
 } from './src/game/gomokuEngine.ts';
 import {
+  createQuoridorState,
+  applyQuoridorMove,
+  applyQuoridorWall,
+  chooseQuoridorAIMove,
+} from './src/game/quoridorEngine.ts';
+import {
   calculateLevelFromXp,
   createDefaultUserProfile,
   INITIAL_LEADERBOARD_SEED,
@@ -178,7 +184,8 @@ function getColorsForGame(gameType: GameType, maxPlayers: number): PlayerColor[]
     gameType === 'mancala' ||
     gameType === 'mastermind' ||
     gameType === 'dots' ||
-    gameType === 'gomoku'
+    gameType === 'gomoku' ||
+    gameType === 'quoridor'
   ) {
     return ['ivory', 'ebony'];
   }
@@ -330,6 +337,14 @@ function scheduleRoomAI(room: RoomRecord) {
       if (cell) {
         room.state = applyGomokuMove(room.state, cell[0], cell[1]);
       }
+    } else if (room.state.gameType === 'quoridor') {
+      const act = chooseQuoridorAIMove(room.state);
+      if (act) {
+        room.state =
+          act.kind === 'move'
+            ? applyQuoridorMove(room.state, act.row, act.col)
+            : applyQuoridorWall(room.state, act.row, act.col, act.orientation);
+      }
     }
 
     broadcastRoomGameState(room);
@@ -368,7 +383,8 @@ function handleClientMessage(ws: WebSocket, raw: string) {
       msg.gameType === 'mancala' ||
       msg.gameType === 'mastermind' ||
       msg.gameType === 'dots' ||
-      msg.gameType === 'gomoku';
+      msg.gameType === 'gomoku' ||
+      msg.gameType === 'quoridor';
     const maxP = isTwoPlayerOnly ? 2 : Math.min(4, Math.max(2, msg.maxPlayers));
     const colors = getColorsForGame(msg.gameType, maxP);
     const code = generateRoomCode();
@@ -545,6 +561,8 @@ function handleClientMessage(ws: WebSocket, raw: string) {
       room.state = createDotsState(seats);
     } else if (room.gameType === 'gomoku') {
       room.state = createGomokuState(seats);
+    } else if (room.gameType === 'quoridor') {
+      room.state = createQuoridorState(seats);
     } else {
       room.state = createMastermindState(seats);
     }
@@ -571,7 +589,9 @@ function handleClientMessage(ws: WebSocket, raw: string) {
     msg.type === 'mastermind_secret' ||
     msg.type === 'mastermind_guess' ||
     msg.type === 'dots_line' ||
-    msg.type === 'gomoku_place'
+    msg.type === 'gomoku_place' ||
+    msg.type === 'quoridor_move' ||
+    msg.type === 'quoridor_wall'
   ) {
     const room = rooms.get(msg.code);
     if (!room || !room.state || room.state.phase === 'finished') return;
@@ -614,6 +634,10 @@ function handleClientMessage(ws: WebSocket, raw: string) {
       room.state = applyDotsMove(room.state, msg.edgeIndex).state;
     } else if (msg.type === 'gomoku_place' && room.state.gameType === 'gomoku') {
       room.state = applyGomokuMove(room.state, msg.row, msg.col);
+    } else if (msg.type === 'quoridor_move' && room.state.gameType === 'quoridor') {
+      room.state = applyQuoridorMove(room.state, msg.row, msg.col);
+    } else if (msg.type === 'quoridor_wall' && room.state.gameType === 'quoridor') {
+      room.state = applyQuoridorWall(room.state, msg.row, msg.col, msg.orientation);
     }
 
     broadcastRoomGameState(room);

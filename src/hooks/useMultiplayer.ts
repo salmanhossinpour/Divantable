@@ -101,7 +101,9 @@ function isGameplayAction(msg: ClientMessage): msg is GameplayClientMessage {
     msg.type === 'mastermind_secret' ||
     msg.type === 'mastermind_guess' ||
     msg.type === 'dots_line' ||
-    msg.type === 'gomoku_place'
+    msg.type === 'gomoku_place' ||
+    msg.type === 'quoridor_move' ||
+    msg.type === 'quoridor_wall'
   );
 }
 
@@ -808,6 +810,22 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
     [activeRoom, sendMessage, playerId]
   );
 
+  const sendQuoridorMove = useCallback(
+    (row: number, col: number) => {
+      if (!activeRoom) return;
+      sendMessage({ type: 'quoridor_move', code: activeRoom.code, playerId, row, col });
+    },
+    [activeRoom, sendMessage, playerId]
+  );
+
+  const sendQuoridorWall = useCallback(
+    (row: number, col: number, orientation: 'h' | 'v') => {
+      if (!activeRoom) return;
+      sendMessage({ type: 'quoridor_wall', code: activeRoom.code, playerId, row, col, orientation });
+    },
+    [activeRoom, sendMessage, playerId]
+  );
+
   return {
     playerId,
     connected,
@@ -836,5 +854,7 @@ export function useMultiplayer(onGameStateReceived: (state: UnifiedGameState, ro
     sendMastermindGuess,
     sendDotsLine,
     sendGomokuPlace,
+    sendQuoridorMove,
+    sendQuoridorWall,
   };
 }

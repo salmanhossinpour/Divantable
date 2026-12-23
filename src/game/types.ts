@@ -10,7 +10,8 @@ export type GameType =
   | 'mancala'
   | 'mastermind'
   | 'dots'
-  | 'gomoku';
+  | 'gomoku'
+  | 'quoridor';
 export type PlayMode = 'ai' | 'local' | 'online';
 export type PlayerColor = 'red' | 'blue' | 'yellow' | 'green' | 'ivory' | 'ebony';
 
@@ -257,6 +258,29 @@ export interface GomokuState {
   turnCount: number;
 }
 
+export type QuoridorOrientation = 'h' | 'v';
+
+export interface QuoridorWall {
+  row: number; // 0..7 groove anchor row
+  col: number; // 0..7 groove anchor col
+  orientation: QuoridorOrientation;
+  owner: 0 | 1;
+}
+
+export interface QuoridorState {
+  gameType: 'quoridor';
+  players: PlayerSeat[];
+  positions: [[number, number], [number, number]]; // P0 starts [8,4] -> row 0; P1 starts [0,4] -> row 8
+  walls: QuoridorWall[];
+  wallsLeft: [number, number];
+  turnIndex: 0 | 1;
+  phase: 'move' | 'finished';
+  legalPawnMoves: [number, number][];
+  winnerIndex: 0 | 1 | null;
+  lastEvent: string;
+  turnCount: number;
+}
+
 export type UnifiedGameState =
   | LudoState
   | SnakesState
@@ -269,7 +293,8 @@ export type UnifiedGameState =
   | MancalaState
   | MastermindState
   | DotsState
-  | GomokuState;
+  | GomokuState
+  | QuoridorState;
 
 export interface RoomSummary {
   code: string;
@@ -299,7 +324,9 @@ export type ClientMessage =
   | { type: 'mastermind_secret'; code: string; playerId: string; secret: [number, number, number, number] }
   | { type: 'mastermind_guess'; code: string; playerId: string; guess: [number, number, number, number] }
   | { type: 'dots_line'; code: string; playerId: string; edgeIndex: number }
-  | { type: 'gomoku_place'; code: string; playerId: string; row: number; col: number };
+  | { type: 'gomoku_place'; code: string; playerId: string; row: number; col: number }
+  | { type: 'quoridor_move'; code: string; playerId: string; row: number; col: number }
+  | { type: 'quoridor_wall'; code: string; playerId: string; row: number; col: number; orientation: QuoridorOrientation };
 
 export type ServerMessage =
   | { type: 'rooms_list'; rooms: RoomSummary[] }

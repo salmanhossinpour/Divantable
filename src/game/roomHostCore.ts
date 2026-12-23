@@ -25,6 +25,12 @@ import {
 } from './mastermindEngine.ts';
 import { applyDotsMove, chooseDotsAIMove, createDotsState } from './dotsEngine.ts';
 import { applyGomokuMove, chooseGomokuAIMove, createGomokuState } from './gomokuEngine.ts';
+import {
+  applyQuoridorMove,
+  applyQuoridorWall,
+  chooseQuoridorAIMove,
+  createQuoridorState,
+} from './quoridorEngine.ts';
 import type { ClientMessage, GameType, PlayerColor, PlayerSeat, UnifiedGameState } from './types.ts';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -48,7 +54,8 @@ export function isTwoPlayerOnlyGame(gameType: GameType): boolean {
     gameType === 'mancala' ||
     gameType === 'mastermind' ||
     gameType === 'dots' ||
-    gameType === 'gomoku'
+    gameType === 'gomoku' ||
+    gameType === 'quoridor'
   );
 }
 
@@ -62,7 +69,8 @@ export function getColorsForGame(gameType: GameType, maxPlayers: number): Player
     gameType === 'mancala' ||
     gameType === 'mastermind' ||
     gameType === 'dots' ||
-    gameType === 'gomoku'
+    gameType === 'gomoku' ||
+    gameType === 'quoridor'
   ) {
     return ['ivory', 'ebony'];
   }
@@ -90,6 +98,7 @@ export function createInitialRoomGameState(gameType: GameType, seats: PlayerSeat
   if (gameType === 'mancala') return createMancalaState(seats);
   if (gameType === 'dots') return createDotsState(seats);
   if (gameType === 'gomoku') return createGomokuState(seats);
+  if (gameType === 'quoridor') return createQuoridorState(seats);
   return createMastermindState(seats);
 }
 
@@ -136,6 +145,13 @@ export function stepRoomAI(state: UnifiedGameState): UnifiedGameState {
   } else if (state.gameType === 'gomoku') {
     const cell = chooseGomokuAIMove(state);
     if (cell) return applyGomokuMove(state, cell[0], cell[1]);
+  } else if (state.gameType === 'quoridor') {
+    const act = chooseQuoridorAIMove(state);
+    if (act) {
+      return act.kind === 'move'
+        ? applyQuoridorMove(state, act.row, act.col)
+        : applyQuoridorWall(state, act.row, act.col, act.orientation);
+    }
   }
   return state;
 }
@@ -169,6 +185,10 @@ export function applyClientActionToState(state: UnifiedGameState, msg: ClientMes
     return applyDotsMove(state, msg.edgeIndex).state;
   } else if (msg.type === 'gomoku_place' && state.gameType === 'gomoku') {
     return applyGomokuMove(state, msg.row, msg.col);
+  } else if (msg.type === 'quoridor_move' && state.gameType === 'quoridor') {
+    return applyQuoridorMove(state, msg.row, msg.col);
+  } else if (msg.type === 'quoridor_wall' && state.gameType === 'quoridor') {
+    return applyQuoridorWall(state, msg.row, msg.col, msg.orientation);
   }
   return state;
 }

@@ -33,6 +33,7 @@ const GAME_OPTIONS: { id: GameType; title: string; subtitle: string }[] = [
   { id: 'mastermind', title: 'فکروبکر ۳بعدی', subtitle: 'حدس رمز ۴ رنگی' },
   { id: 'dots', title: 'نقطه‌بازی ۳بعدی', subtitle: 'ساخت خانه و خط' },
   { id: 'gomoku', title: 'پنج در ردیف', subtitle: 'گوموکو استراتژیک' },
+  { id: 'quoridor', title: 'دیوار و دالان', subtitle: 'کریدور ۳بعدی' },
 ];
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -99,7 +100,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   دیوان تخته و مهره
                 </h1>
                 <p className="text-[11px] text-[#c7b8a3] truncate">
-                  مجموعه ۱۲ بازی رومیزی سه‌بعدی آنلاین و آفلاین
+                  مجموعه ۱۳ بازی رومیزی سه‌بعدی آنلاین و آفلاین
                 </p>
               </div>
             </div>
@@ -136,14 +137,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="flex flex-col gap-1">
             <span className="text-xs font-semibold text-[#d4a84f]">انتخاب بازی</span>
             <div className="grid grid-cols-2 gap-1.5">
-              {GAME_OPTIONS.map((g) => {
+              {GAME_OPTIONS.map((g, idx) => {
                 const active = selectedGame === g.id;
+                const isLastOdd = GAME_OPTIONS.length % 2 === 1 && idx === GAME_OPTIONS.length - 1;
                 return (
                   <button
                     key={g.id}
                     type="button"
                     onClick={() => onSelectGame(g.id)}
-                    className={`min-h-[36px] px-2.5 py-1 rounded-xl text-right flex flex-col justify-center border transition-colors ${
+                    className={`min-h-[36px] px-2.5 py-1 rounded-xl flex flex-col justify-center border transition-colors ${
+                      isLastOdd ? 'col-span-2 items-center text-center' : 'text-right'
+                    } ${
                       active
                         ? 'bg-[#2e231a] border-[#d4a84f] text-[#fff8ec]'
                         : 'bg-[#201914] border-white/10 text-[#cfc2b0] hover:border-[#d4a84f]/50'

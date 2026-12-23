@@ -111,6 +111,8 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                 ? 'نقطه‌بازی سه‌بعدی'
                 : gameState.gameType === 'gomoku'
                 ? 'پنج در ردیف سه‌بعدی'
+                : gameState.gameType === 'quoridor'
+                ? 'دیوار و دالان سه‌بعدی'
                 : 'فکروبکر سه‌بعدی'}
             </div>
           </div>
@@ -126,7 +128,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
           <div className="flex flex-col gap-2">
             <span className="text-xs font-bold text-[#d4a84f]">تغییر سریع بازی</span>
             <div className="grid grid-cols-2 gap-1.5">
-              {(['ludo', 'snakes', 'backgammon', 'chess', 'othello', 'connect4', 'checkers', 'morris', 'mancala', 'mastermind', 'dots', 'gomoku'] as GameType[]).map((gt) => (
+              {(['ludo', 'snakes', 'backgammon', 'chess', 'othello', 'connect4', 'checkers', 'morris', 'mancala', 'mastermind', 'dots', 'gomoku', 'quoridor'] as GameType[]).map((gt) => (
                 <button
                   key={gt}
                   type="button"
@@ -159,6 +161,8 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                     ? 'نقطه‌بازی'
                     : gt === 'gomoku'
                     ? 'پنج در ردیف'
+                    : gt === 'quoridor'
+                    ? 'دیوار و دالان'
                     : 'فکروبکر'}
                 </button>
               ))}
